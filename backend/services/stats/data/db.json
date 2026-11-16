@@ -1,0 +1,81 @@
+{
+  "stats": [
+    {
+      "userId": "u_ana",
+      "publishedCount": 5,
+      "totalViews": 1113,
+      "totalComments": 3,
+      "totalLikes": 109,
+      "avgRating": 4.7,
+      "ratingHistogram": {
+        "1": 0,
+        "2": 0,
+        "3": 4,
+        "4": 30,
+        "5": 210
+      },
+      "activityByMonth": {
+        "2026-09": 1,
+        "2026-10": 2,
+        "2026-11": 17
+      }
+    },
+    {
+      "userId": "u_joao",
+      "publishedCount": 2,
+      "totalViews": 352,
+      "totalComments": 1,
+      "totalLikes": 71,
+      "avgRating": 4.8,
+      "ratingHistogram": {
+        "1": 0,
+        "2": 0,
+        "3": 2,
+        "4": 12,
+        "5": 120
+      },
+      "activityByMonth": {
+        "2026-10": 1,
+        "2026-11": 2
+      }
+    },
+    {
+      "userId": "u_club",
+      "publishedCount": 2,
+      "totalViews": 410,
+      "totalComments": 0,
+      "totalLikes": 43,
+      "avgRating": 4.3,
+      "ratingHistogram": {
+        "1": 1,
+        "2": 2,
+        "3": 7,
+        "4": 35,
+        "5": 40
+      },
+      "activityByMonth": {
+        "2026-09": 1,
+        "2026-10": 1
+      }
+    },
+    {
+      "userId": "u_ines",
+      "publishedCount": 1,
+      "totalViews": 319,
+      "totalComments": 1,
+      "totalLikes": 46,
+      "avgRating": 4,
+      "ratingHistogram": {
+        "1": 0,
+        "2": 0,
+        "3": 1,
+        "4": 8,
+        "5": 4
+      },
+      "activityByMonth": {
+        "2026-10": 1,
+        "2026-11": 1
+      }
+    }
+  ]
+}

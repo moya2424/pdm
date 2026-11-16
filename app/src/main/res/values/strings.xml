@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">TrailLink</string>
+    <string name="notification_channel_name">TrailLink</string>
+    <string name="notification_channel_description">Novos trilhos, mensagens e interações</string>
+</resources>

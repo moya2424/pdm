@@ -1,0 +1,317 @@
+{
+  "trails": [
+    {
+      "id": "t_sintra",
+      "creatorId": "u_ana",
+      "name": "Sintra — Pena Loop",
+      "area": "Sintra",
+      "category": "hiking",
+      "difficulty": "moderate",
+      "description": "Circuito pela mata da Pena, subida ao Palácio da Pena e passagem pelo Castelo dos Mouros. Um clássico com nevoeiro, floresta e vistas sobre a vila.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 38.7875,
+          "lng": -9.3905,
+          "label": "Início — centro de Sintra"
+        },
+        {
+          "index": 1,
+          "lat": 38.7875,
+          "lng": -9.398,
+          "label": "Palácio da Pena"
+        },
+        {
+          "index": 2,
+          "lat": 38.792,
+          "lng": -9.389,
+          "label": "Castelo dos Mouros"
+        },
+        {
+          "index": 3,
+          "lat": 38.7875,
+          "lng": -9.3905,
+          "label": "Fim — de volta ao centro"
+        }
+      ],
+      "distanceKm": 8.4,
+      "elevationGainM": 360,
+      "permission": "broadcast",
+      "createdAt": "2026-10-12T10:00:00Z",
+      "stats": {
+        "views": 412,
+        "likes": 38,
+        "avgRating": 4.5,
+        "ratingCount": 2
+      },
+      "joiners": [
+        "u_ana",
+        "u_joao",
+        "u_ines"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-sintra/1200/800"
+    },
+    {
+      "id": "t_geres",
+      "creatorId": "u_ana",
+      "name": "Gerês — Sete Lagoas",
+      "area": "Gerês",
+      "category": "hiking",
+      "difficulty": "hard",
+      "description": "O clássico que liga as lagoas glaciares do Gerês. Cascatas, granito e subidas que pedem tempo e água a sério.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 41.726,
+          "lng": -8.164,
+          "label": "Início — Campo do Gerês"
+        },
+        {
+          "index": 1,
+          "lat": 41.73,
+          "lng": -8.16,
+          "label": "Lagoa 1"
+        },
+        {
+          "index": 2,
+          "lat": 41.735,
+          "lng": -8.155,
+          "label": "Lagoa 7"
+        },
+        {
+          "index": 3,
+          "lat": 41.726,
+          "lng": -8.164,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 15.2,
+      "elevationGainM": 780,
+      "permission": "open",
+      "createdAt": "2026-10-05T09:00:00Z",
+      "stats": {
+        "views": 692,
+        "likes": 71,
+        "avgRating": 4.9,
+        "ratingCount": 1
+      },
+      "joiners": [
+        "u_ana",
+        "u_club"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-geres/1200/800"
+    },
+    {
+      "id": "t_arrabida",
+      "creatorId": "u_club",
+      "name": "Arrábida — Portinho",
+      "area": "Arrábida",
+      "category": "family",
+      "difficulty": "easy",
+      "description": "Caminhada suave sobre o Portinho da Arrábida, entre vegetação mediterrânica e o azul do Atlântico. Boa para ir em família.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 38.477,
+          "lng": -9,
+          "label": "Início — praia do Portinho"
+        },
+        {
+          "index": 1,
+          "lat": 38.48,
+          "lng": -8.995,
+          "label": "Miradouro"
+        },
+        {
+          "index": 2,
+          "lat": 38.477,
+          "lng": -9,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 3.1,
+      "elevationGainM": 90,
+      "permission": "open",
+      "createdAt": "2026-09-20T08:00:00Z",
+      "stats": {
+        "views": 230,
+        "likes": 24,
+        "avgRating": 4.2,
+        "ratingCount": 0
+      },
+      "joiners": [
+        "u_club"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-arrabida/1200/800"
+    },
+    {
+      "id": "t_levada",
+      "creatorId": "u_joao",
+      "name": "Madeira — Caldeirão Verde",
+      "area": "Madeira",
+      "category": "hiking",
+      "difficulty": "easy",
+      "description": "Levada famosa pela floresta laurissilva até à cascata do Caldeirão Verde. Túneis, musgo e água por todo o lado.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 32.733,
+          "lng": -16.937,
+          "label": "Início — Queimadas"
+        },
+        {
+          "index": 1,
+          "lat": 32.735,
+          "lng": -16.93,
+          "label": "Caldeirão Verde"
+        },
+        {
+          "index": 2,
+          "lat": 32.733,
+          "lng": -16.937,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 13,
+      "elevationGainM": 100,
+      "permission": "open",
+      "createdAt": "2026-09-30T07:00:00Z",
+      "stats": {
+        "views": 542,
+        "likes": 60,
+        "avgRating": 4.8,
+        "ratingCount": 0
+      },
+      "joiners": [
+        "u_joao",
+        "u_ana"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-levada/1200/800"
+    },
+    {
+      "id": "t_estrela",
+      "creatorId": "u_club",
+      "name": "Serra da Estrela — Torre",
+      "area": "Serra da Estrela",
+      "category": "mountaineering",
+      "difficulty": "hard",
+      "description": "Subida ao ponto mais alto de Portugal continental, a 1993 m. Verificar sempre a meteorologia e levar camadas extra.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 40.32,
+          "lng": -7.61,
+          "label": "Início — Penhas da Saúde"
+        },
+        {
+          "index": 1,
+          "lat": 40.321,
+          "lng": -7.612,
+          "label": "Torre (1993 m)"
+        },
+        {
+          "index": 2,
+          "lat": 40.32,
+          "lng": -7.61,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 9.6,
+      "elevationGainM": 620,
+      "permission": "friends",
+      "createdAt": "2026-10-18T06:00:00Z",
+      "stats": {
+        "views": 180,
+        "likes": 19,
+        "avgRating": 5,
+        "ratingCount": 1
+      },
+      "joiners": [
+        "u_club",
+        "u_ana"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-estrela/1200/800"
+    },
+    {
+      "id": "t_suspensos",
+      "creatorId": "u_ines",
+      "name": "Algarve — Sete Vales Suspensos",
+      "area": "Lagoa",
+      "category": "hiking",
+      "difficulty": "easy",
+      "description": "Passadiços e falésias douradas entre Praia da Marinha e Vale Centeanes. Fazer cedo para evitar o calor e as multidões.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 37.0896,
+          "lng": -8.4128,
+          "label": "Início — Praia da Marinha"
+        },
+        {
+          "index": 1,
+          "lat": 37.0935,
+          "lng": -8.4065,
+          "label": "Miradouro do Arco"
+        },
+        {
+          "index": 2,
+          "lat": 37.101,
+          "lng": -8.396,
+          "label": "Vale Centeanes"
+        }
+      ],
+      "distanceKm": 5.8,
+      "elevationGainM": 210,
+      "permission": "open",
+      "createdAt": "2026-10-22T08:30:00Z",
+      "stats": {
+        "views": 319,
+        "likes": 46,
+        "avgRating": 4,
+        "ratingCount": 1
+      },
+      "joiners": [
+        "u_ines",
+        "u_ana"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-suspensos/1200/800"
+    },
+    {
+      "id": "t_pme7mz",
+      "creatorId": "u_ana",
+      "name": "Rota do Teste",
+      "area": "Sintra",
+      "category": "hiking",
+      "difficulty": "moderate",
+      "description": "",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 39.695211957354964,
+          "lng": -8.141915457589278,
+          "label": "Início"
+        },
+        {
+          "index": 1,
+          "lat": 39.69287212007185,
+          "lng": -8.137664794921875,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 0.4,
+      "elevationGainM": 0,
+      "permission": "open",
+      "createdAt": "2026-11-11T21:34:06.249Z",
+      "stats": {
+        "views": 9,
+        "likes": 1,
+        "avgRating": 5,
+        "ratingCount": 1
+      },
+      "joiners": [
+        "u_ana"
+      ],
+      "coverUrl": ""
+    }
+  ]
+}

@@ -1,0 +1,780 @@
+{
+  "users": [
+    {
+      "id": "u_ana",
+      "username": "ana_trails",
+      "tag": "@ana_trails",
+      "description": "Caminhante de fim de semana. Sintra, Gerês e tudo o que tenha horizonte.",
+      "interests": [
+        "Caminhada",
+        "Fotografia",
+        "Natureza"
+      ],
+      "followers": [
+        "u_joao",
+        "u_ines"
+      ],
+      "following": [
+        "u_club"
+      ],
+      "createdAt": "2026-09-01T09:00:00Z",
+      "password": "ana123",
+      "avatarUrl": "https://picsum.photos/seed/traillink-ana/200/200"
+    },
+    {
+      "id": "u_joao",
+      "username": "joao_outdoor",
+      "tag": "@joao_outdoor",
+      "description": "Trail runner. Sempre à procura do próximo nascer do sol.",
+      "interests": [
+        "Trail running",
+        "Montanhismo"
+      ],
+      "followers": [
+        "u_ines"
+      ],
+      "following": [
+        "u_ana",
+        "u_club"
+      ],
+      "createdAt": "2026-09-05T09:00:00Z",
+      "password": "joao123",
+      "avatarUrl": "https://picsum.photos/seed/traillink-joao/200/200"
+    },
+    {
+      "id": "u_club",
+      "username": "estrela_club",
+      "tag": "@estrela_club",
+      "description": "Estrela Hiking Club — caminhadas guiadas na Serra da Estrela.",
+      "interests": [
+        "Caminhada",
+        "Montanhismo",
+        "Família"
+      ],
+      "followers": [
+        "u_ana",
+        "u_joao"
+      ],
+      "following": [],
+      "createdAt": "2026-08-15T09:00:00Z",
+      "password": "club123",
+      "avatarUrl": "https://picsum.photos/seed/traillink-club/200/200"
+    },
+    {
+      "id": "u_ines",
+      "username": "ines_nature",
+      "tag": "@ines_nature",
+      "description": "Fotógrafa de natureza. Costa alentejana e algarvia, quase sempre a pé.",
+      "interests": [
+        "Fotografia",
+        "Caminhada",
+        "Ciclismo"
+      ],
+      "followers": [
+        "u_ana"
+      ],
+      "following": [
+        "u_ana",
+        "u_joao"
+      ],
+      "createdAt": "2026-09-18T09:00:00Z",
+      "password": "ines123",
+      "avatarUrl": "https://picsum.photos/seed/traillink-ines/200/200"
+    }
+  ],
+  "trails": [
+    {
+      "id": "t_sintra",
+      "creatorId": "u_ana",
+      "name": "Sintra — Pena Loop",
+      "area": "Sintra",
+      "category": "hiking",
+      "difficulty": "moderate",
+      "description": "Circuito pela mata da Pena, subida ao Palácio da Pena e passagem pelo Castelo dos Mouros. Um clássico com nevoeiro, floresta e vistas sobre a vila.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 38.7875,
+          "lng": -9.3905,
+          "label": "Início — centro de Sintra"
+        },
+        {
+          "index": 1,
+          "lat": 38.7875,
+          "lng": -9.398,
+          "label": "Palácio da Pena"
+        },
+        {
+          "index": 2,
+          "lat": 38.792,
+          "lng": -9.389,
+          "label": "Castelo dos Mouros"
+        },
+        {
+          "index": 3,
+          "lat": 38.7875,
+          "lng": -9.3905,
+          "label": "Fim — de volta ao centro"
+        }
+      ],
+      "distanceKm": 8.4,
+      "elevationGainM": 360,
+      "permission": "broadcast",
+      "createdAt": "2026-10-12T10:00:00Z",
+      "stats": {
+        "views": 412,
+        "likes": 38,
+        "avgRating": 4.5,
+        "ratingCount": 2
+      },
+      "joiners": [
+        "u_ana",
+        "u_joao",
+        "u_ines"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-sintra/1200/800"
+    },
+    {
+      "id": "t_geres",
+      "creatorId": "u_ana",
+      "name": "Gerês — Sete Lagoas",
+      "area": "Gerês",
+      "category": "hiking",
+      "difficulty": "hard",
+      "description": "O clássico que liga as lagoas glaciares do Gerês. Cascatas, granito e subidas que pedem tempo e água a sério.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 41.726,
+          "lng": -8.164,
+          "label": "Início — Campo do Gerês"
+        },
+        {
+          "index": 1,
+          "lat": 41.73,
+          "lng": -8.16,
+          "label": "Lagoa 1"
+        },
+        {
+          "index": 2,
+          "lat": 41.735,
+          "lng": -8.155,
+          "label": "Lagoa 7"
+        },
+        {
+          "index": 3,
+          "lat": 41.726,
+          "lng": -8.164,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 15.2,
+      "elevationGainM": 780,
+      "permission": "open",
+      "createdAt": "2026-10-05T09:00:00Z",
+      "stats": {
+        "views": 690,
+        "likes": 71,
+        "avgRating": 4.9,
+        "ratingCount": 1
+      },
+      "joiners": [
+        "u_ana",
+        "u_club"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-geres/1200/800"
+    },
+    {
+      "id": "t_arrabida",
+      "creatorId": "u_club",
+      "name": "Arrábida — Portinho",
+      "area": "Arrábida",
+      "category": "family",
+      "difficulty": "easy",
+      "description": "Caminhada suave sobre o Portinho da Arrábida, entre vegetação mediterrânica e o azul do Atlântico. Boa para ir em família.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 38.477,
+          "lng": -9.0,
+          "label": "Início — praia do Portinho"
+        },
+        {
+          "index": 1,
+          "lat": 38.48,
+          "lng": -8.995,
+          "label": "Miradouro"
+        },
+        {
+          "index": 2,
+          "lat": 38.477,
+          "lng": -9.0,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 3.1,
+      "elevationGainM": 90,
+      "permission": "open",
+      "createdAt": "2026-09-20T08:00:00Z",
+      "stats": {
+        "views": 230,
+        "likes": 24,
+        "avgRating": 4.2,
+        "ratingCount": 0
+      },
+      "joiners": [
+        "u_club"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-arrabida/1200/800"
+    },
+    {
+      "id": "t_levada",
+      "creatorId": "u_joao",
+      "name": "Madeira — Caldeirão Verde",
+      "area": "Madeira",
+      "category": "hiking",
+      "difficulty": "easy",
+      "description": "Levada famosa pela floresta laurissilva até à cascata do Caldeirão Verde. Túneis, musgo e água por todo o lado.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 32.733,
+          "lng": -16.937,
+          "label": "Início — Queimadas"
+        },
+        {
+          "index": 1,
+          "lat": 32.735,
+          "lng": -16.93,
+          "label": "Caldeirão Verde"
+        },
+        {
+          "index": 2,
+          "lat": 32.733,
+          "lng": -16.937,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 13.0,
+      "elevationGainM": 100,
+      "permission": "open",
+      "createdAt": "2026-09-30T07:00:00Z",
+      "stats": {
+        "views": 540,
+        "likes": 60,
+        "avgRating": 4.8,
+        "ratingCount": 0
+      },
+      "joiners": [
+        "u_joao"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-levada/1200/800"
+    },
+    {
+      "id": "t_estrela",
+      "creatorId": "u_club",
+      "name": "Serra da Estrela — Torre",
+      "area": "Serra da Estrela",
+      "category": "mountaineering",
+      "difficulty": "hard",
+      "description": "Subida ao ponto mais alto de Portugal continental, a 1993 m. Verificar sempre a meteorologia e levar camadas extra.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 40.32,
+          "lng": -7.61,
+          "label": "Início — Penhas da Saúde"
+        },
+        {
+          "index": 1,
+          "lat": 40.321,
+          "lng": -7.612,
+          "label": "Torre (1993 m)"
+        },
+        {
+          "index": 2,
+          "lat": 40.32,
+          "lng": -7.61,
+          "label": "Fim"
+        }
+      ],
+      "distanceKm": 9.6,
+      "elevationGainM": 620,
+      "permission": "friends",
+      "createdAt": "2026-10-18T06:00:00Z",
+      "stats": {
+        "views": 180,
+        "likes": 19,
+        "avgRating": 5.0,
+        "ratingCount": 1
+      },
+      "joiners": [
+        "u_club",
+        "u_ana"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-estrela/1200/800"
+    },
+    {
+      "id": "t_suspensos",
+      "creatorId": "u_ines",
+      "name": "Algarve — Sete Vales Suspensos",
+      "area": "Lagoa",
+      "category": "hiking",
+      "difficulty": "easy",
+      "description": "Passadiços e falésias douradas entre Praia da Marinha e Vale Centeanes. Fazer cedo para evitar o calor e as multidões.",
+      "waypoints": [
+        {
+          "index": 0,
+          "lat": 37.0896,
+          "lng": -8.4128,
+          "label": "Início — Praia da Marinha"
+        },
+        {
+          "index": 1,
+          "lat": 37.0935,
+          "lng": -8.4065,
+          "label": "Miradouro do Arco"
+        },
+        {
+          "index": 2,
+          "lat": 37.101,
+          "lng": -8.396,
+          "label": "Vale Centeanes"
+        }
+      ],
+      "distanceKm": 5.8,
+      "elevationGainM": 210,
+      "permission": "open",
+      "createdAt": "2026-10-22T08:30:00Z",
+      "stats": {
+        "views": 318,
+        "likes": 46,
+        "avgRating": 4.0,
+        "ratingCount": 1
+      },
+      "joiners": [
+        "u_ines",
+        "u_ana"
+      ],
+      "coverUrl": "https://picsum.photos/seed/traillink-suspensos/1200/800"
+    }
+  ],
+  "posts": [
+    {
+      "id": "p_1",
+      "trailId": "t_sintra",
+      "authorId": "u_ana",
+      "type": "story",
+      "imageUrl": "https://picsum.photos/seed/traillink-post-sintra/1000/750",
+      "caption": "O palácio apareceu por cima do nevoeiro. Valeu bem a subida às 7h.",
+      "createdAt": "2026-10-13T07:00:00Z",
+      "stats": {
+        "views": 90,
+        "likes": 12
+      },
+      "visibility": "public"
+    },
+    {
+      "id": "p_2",
+      "trailId": "t_geres",
+      "authorId": "u_joao",
+      "type": "photo",
+      "imageUrl": "https://picsum.photos/seed/traillink-post-geres/1000/750",
+      "caption": "Sete lagoas, uma manhã incrível. A água estava gelada.",
+      "createdAt": "2026-10-06T06:30:00Z",
+      "stats": {
+        "views": 140,
+        "likes": 27
+      },
+      "visibility": "public"
+    },
+    {
+      "id": "p_3",
+      "trailId": "t_levada",
+      "authorId": "u_joao",
+      "type": "story",
+      "imageUrl": "https://picsum.photos/seed/traillink-post-levada/1000/750",
+      "caption": "Nevoeiro na floresta laurissilva. Não se ouvia mais nada além da levada.",
+      "createdAt": "2026-09-30T16:00:00Z",
+      "stats": {
+        "views": 210,
+        "likes": 44
+      },
+      "visibility": "public"
+    },
+    {
+      "id": "p_4",
+      "trailId": "t_sintra",
+      "authorId": "u_ana",
+      "type": "photo",
+      "imageUrl": "https://picsum.photos/seed/traillink-post-sintra-group/1000/750",
+      "caption": "Foto só para o grupo de sábado: ponto de encontro confirmado às 8h.",
+      "createdAt": "2026-10-14T19:00:00Z",
+      "stats": {
+        "views": 22,
+        "likes": 5
+      },
+      "visibility": "group"
+    },
+    {
+      "id": "p_5",
+      "trailId": "t_suspensos",
+      "authorId": "u_ines",
+      "type": "photo",
+      "imageUrl": "https://picsum.photos/seed/traillink-post-algarve/1000/750",
+      "caption": "Falésias, Atlântico e nenhuma pressa. Sete Vales é sempre uma boa ideia.",
+      "createdAt": "2026-10-23T18:15:00Z",
+      "stats": {
+        "views": 167,
+        "likes": 31
+      },
+      "visibility": "followers"
+    }
+  ],
+  "comments": [
+    {
+      "id": "c_1",
+      "postId": "p_1",
+      "authorId": "u_joao",
+      "body": "Que foto! Vou repetir este percurso no sábado.",
+      "createdAt": "2026-10-13T08:00:00Z"
+    },
+    {
+      "id": "c_2",
+      "postId": "p_2",
+      "authorId": "u_ana",
+      "body": "As lagoas parecem irreais. Tenho de voltar.",
+      "createdAt": "2026-10-06T09:00:00Z"
+    },
+    {
+      "id": "c_3",
+      "postId": "p_4",
+      "authorId": "u_joao",
+      "body": "Confirmado. Levo café para todos.",
+      "createdAt": "2026-10-14T19:12:00Z"
+    },
+    {
+      "id": "c_4",
+      "postId": "p_5",
+      "authorId": "u_ana",
+      "body": "A luz está perfeita. Guardei para inspiração.",
+      "createdAt": "2026-10-23T19:00:00Z"
+    }
+  ],
+  "ratings": [
+    {
+      "id": "r_1",
+      "targetType": "trail",
+      "targetId": "t_sintra",
+      "userId": "u_joao",
+      "stars": 5,
+      "liked": true,
+      "review": "Percurso muito bem pensado: floresta, palácio e castelo no mesmo dia.",
+      "improvement": "Falta sinalização num cruzamento antes do Palácio.",
+      "createdAt": "2026-10-13T18:00:00Z"
+    },
+    {
+      "id": "r_4",
+      "targetType": "trail",
+      "targetId": "t_sintra",
+      "userId": "u_ines",
+      "stars": 4,
+      "liked": false,
+      "review": "Bom para ir em família, com alguns troços exigentes.",
+      "improvement": "Mais sombra e um ponto de água no início.",
+      "createdAt": "2026-10-14T10:00:00Z"
+    },
+    {
+      "id": "r_2",
+      "targetType": "trail",
+      "targetId": "t_geres",
+      "userId": "u_ana",
+      "stars": 5,
+      "liked": true,
+      "review": "Vale cada subida. As lagoas no início da manhã são outro nível.",
+      "improvement": "Levar mais água do que se pensa; sinalizar melhor os cruzamentos.",
+      "createdAt": "2026-10-06T17:00:00Z"
+    },
+    {
+      "id": "r_5",
+      "targetType": "trail",
+      "targetId": "t_estrela",
+      "userId": "u_ana",
+      "stars": 5,
+      "liked": true,
+      "review": "Vista incrível e sensação de estar no topo do mundo.",
+      "improvement": "Verificar o vento antes de subir e levar camadas impermeáveis.",
+      "createdAt": "2026-10-19T15:00:00Z"
+    },
+    {
+      "id": "r_6",
+      "targetType": "trail",
+      "targetId": "t_suspensos",
+      "userId": "u_ana",
+      "stars": 4,
+      "liked": true,
+      "review": "Falésias lindíssimas e percurso acessível.",
+      "improvement": "Ir muito cedo; o estacionamento enche rapidamente.",
+      "createdAt": "2026-10-24T09:00:00Z"
+    },
+    {
+      "id": "r_3",
+      "targetType": "post",
+      "targetId": "p_1",
+      "userId": "u_joao",
+      "stars": 4,
+      "liked": true,
+      "review": "",
+      "improvement": "",
+      "createdAt": "2026-10-13T09:00:00Z"
+    }
+  ],
+  "lists": [
+    {
+      "id": "f_1",
+      "ownerId": "u_ana",
+      "name": "Caminhadas de verão",
+      "trailIds": [
+        "t_sintra",
+        "t_geres",
+        "t_suspensos"
+      ]
+    },
+    {
+      "id": "f_2",
+      "ownerId": "u_ana",
+      "name": "Para fazer",
+      "trailIds": [
+        "t_levada",
+        "t_estrela"
+      ]
+    },
+    {
+      "id": "f_3",
+      "ownerId": "u_joao",
+      "name": "Fim de semana",
+      "trailIds": [
+        "t_sintra",
+        "t_arrabida"
+      ]
+    }
+  ],
+  "conversations": [
+    {
+      "id": "g_t1",
+      "trailId": "t_sintra",
+      "creatorId": "u_ana",
+      "permission": "broadcast",
+      "members": [
+        {
+          "id": "u_ana",
+          "tag": "@ana_trails",
+          "role": "creator"
+        },
+        {
+          "id": "u_joao",
+          "tag": "@joao_outdoor",
+          "role": "member"
+        },
+        {
+          "id": "u_ines",
+          "tag": "@ines_nature",
+          "role": "member"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m_1",
+          "authorId": "u_ana",
+          "authorTag": "@ana_trails",
+          "body": "Bem-vindos! Encontro às 8h no centro de Sintra.",
+          "createdAt": "2026-10-13T20:00:00Z"
+        },
+        {
+          "id": "m_2",
+          "authorId": "u_joao",
+          "authorTag": "@joao_outdoor",
+          "body": "Combinado. Levo café para o início.",
+          "createdAt": "2026-10-13T20:05:00Z"
+        }
+      ]
+    },
+    {
+      "id": "g_t2",
+      "trailId": "t_geres",
+      "creatorId": "u_ana",
+      "permission": "open",
+      "members": [
+        {
+          "id": "u_ana",
+          "tag": "@ana_trails",
+          "role": "creator"
+        },
+        {
+          "id": "u_club",
+          "tag": "@estrela_club",
+          "role": "member"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m_3",
+          "authorId": "u_ana",
+          "authorTag": "@ana_trails",
+          "body": "Quem vem ao Gerês no próximo fim de semana?",
+          "createdAt": "2026-10-15T18:30:00Z"
+        }
+      ]
+    },
+    {
+      "id": "g_t3",
+      "trailId": "t_suspensos",
+      "creatorId": "u_ines",
+      "permission": "open",
+      "members": [
+        {
+          "id": "u_ines",
+          "tag": "@ines_nature",
+          "role": "creator"
+        },
+        {
+          "id": "u_ana",
+          "tag": "@ana_trails",
+          "role": "member"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m_4",
+          "authorId": "u_ines",
+          "authorTag": "@ines_nature",
+          "body": "Vou repetir no domingo ao nascer do sol. Alguém se junta?",
+          "createdAt": "2026-10-25T09:00:00Z"
+        }
+      ]
+    }
+  ],
+  "notifications": [
+    {
+      "id": "n_1",
+      "userId": "u_ana",
+      "type": "message",
+      "title": "Nova mensagem no grupo",
+      "body": "@joao_outdoor respondeu em Sintra — Pena Loop",
+      "read": false,
+      "createdAt": "2026-10-13T20:05:00Z"
+    },
+    {
+      "id": "n_2",
+      "userId": "u_ana",
+      "type": "rating",
+      "title": "Nova avaliação no teu trilho",
+      "body": "@ines_nature avaliou Sintra — Pena Loop com 4 estrelas",
+      "read": false,
+      "createdAt": "2026-10-14T10:00:00Z"
+    },
+    {
+      "id": "n_3",
+      "userId": "u_joao",
+      "type": "new_trail",
+      "title": "Novo trilho perto de ti",
+      "body": "@ines_nature publicou Algarve — Sete Vales Suspensos",
+      "read": false,
+      "createdAt": "2026-10-22T08:30:00Z"
+    },
+    {
+      "id": "n_4",
+      "userId": "u_club",
+      "type": "join",
+      "title": "Nova pessoa no grupo",
+      "body": "@ana_trails juntou-se a Serra da Estrela — Torre",
+      "read": false,
+      "createdAt": "2026-10-18T09:00:00Z"
+    },
+    {
+      "id": "n_5",
+      "userId": "u_ines",
+      "type": "share",
+      "title": "Um trilho partilhado contigo",
+      "body": "@ana_trails partilhou Gerês — Sete Lagoas contigo",
+      "read": true,
+      "createdAt": "2026-10-21T12:00:00Z"
+    }
+  ],
+  "stats": [
+    {
+      "userId": "u_ana",
+      "publishedCount": 2,
+      "totalViews": 1102,
+      "totalComments": 2,
+      "totalLikes": 109,
+      "avgRating": 4.7,
+      "ratingHistogram": {
+        "1": 0,
+        "2": 0,
+        "3": 4,
+        "4": 30,
+        "5": 210
+      },
+      "activityByMonth": {
+        "2026-09": 1,
+        "2026-10": 2
+      }
+    },
+    {
+      "userId": "u_joao",
+      "publishedCount": 2,
+      "totalViews": 350,
+      "totalComments": 1,
+      "totalLikes": 71,
+      "avgRating": 4.8,
+      "ratingHistogram": {
+        "1": 0,
+        "2": 0,
+        "3": 2,
+        "4": 12,
+        "5": 120
+      },
+      "activityByMonth": {
+        "2026-10": 1
+      }
+    },
+    {
+      "userId": "u_club",
+      "publishedCount": 2,
+      "totalViews": 410,
+      "totalComments": 0,
+      "totalLikes": 43,
+      "avgRating": 4.3,
+      "ratingHistogram": {
+        "1": 1,
+        "2": 2,
+        "3": 7,
+        "4": 35,
+        "5": 40
+      },
+      "activityByMonth": {
+        "2026-09": 1,
+        "2026-10": 1
+      }
+    },
+    {
+      "userId": "u_ines",
+      "publishedCount": 1,
+      "totalViews": 318,
+      "totalComments": 1,
+      "totalLikes": 46,
+      "avgRating": 4.0,
+      "ratingHistogram": {
+        "1": 0,
+        "2": 0,
+        "3": 1,
+        "4": 8,
+        "5": 4
+      },
+      "activityByMonth": {
+        "2026-10": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "users": [
+    {
+      "id": "u_ana",
+      "username": "ana_trails",
+      "tag": "@ana_trails",
+      "email": "ana@example.com",
+      "password": "ana123",
+      "description": "Caminhante de fim de semana. Sintra, Gerês e tudo o que tenha horizonte.",
+      "avatarUrl": "https://picsum.photos/seed/traillink-ana/200/200",
+      "interests": [
+        "Caminhada",
+        "Fotografia",
+        "Natureza"
+      ],
+      "followers": [
+        "u_joao",
+        "u_ines"
+      ],
+      "following": [
+        "u_club"
+      ],
+      "createdAt": "2026-09-01T09:00:00Z"
+    },
+    {
+      "id": "u_joao",
+      "username": "joao_outdoor",
+      "tag": "@joao_outdoor",
+      "email": "joao@example.com",
+      "password": "joao123",
+      "description": "Trail runner. Sempre à procura do próximo nascer do sol.",
+      "avatarUrl": "https://picsum.photos/seed/traillink-joao/200/200",
+      "interests": [
+        "Trail running",
+        "Montanhismo"
+      ],
+      "followers": [
+        "u_ines"
+      ],
+      "following": [
+        "u_ana",
+        "u_club"
+      ],
+      "createdAt": "2026-09-05T09:00:00Z"
+    },
+    {
+      "id": "u_club",
+      "username": "estrela_club",
+      "tag": "@estrela_club",
+      "email": "club@example.com",
+      "password": "club123",
+      "description": "Estrela Hiking Club — caminhadas guiadas na Serra da Estrela.",
+      "avatarUrl": "https://picsum.photos/seed/traillink-club/200/200",
+      "interests": [
+        "Caminhada",
+        "Montanhismo",
+        "Família"
+      ],
+      "followers": [
+        "u_ana",
+        "u_joao"
+      ],
+      "following": [],
+      "createdAt": "2026-08-15T09:00:00Z"
+    },
+    {
+      "id": "u_ines",
+      "username": "ines_nature",
+      "tag": "@ines_nature",
+      "email": "ines@example.com",
+      "password": "ines123",
+      "description": "Fotógrafa de natureza. Costa alentejana e algarvia, quase sempre a pé.",
+      "avatarUrl": "https://picsum.photos/seed/traillink-ines/200/200",
+      "interests": [
+        "Fotografia",
+        "Caminhada",
+        "Ciclismo"
+      ],
+      "followers": [
+        "u_ana"
+      ],
+      "following": [
+        "u_ana",
+        "u_joao"
+      ],
+      "createdAt": "2026-09-18T09:00:00Z"
+    }
+  ]
+}

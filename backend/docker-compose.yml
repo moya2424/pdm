@@ -1,0 +1,91 @@
+services:
+  gateway:
+    build: ./services/gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      - users
+      - trails
+      - posts
+      - chat
+      - notifications
+      - stats
+    environment:
+      USERS_URL: http://users:8081
+      TRAILS_URL: http://trails:8082
+      POSTS_URL: http://posts:8083
+      CHAT_URL: http://chat:8084
+      NOTIFICATIONS_URL: http://notifications:8085
+      STATS_URL: http://stats:8086
+    restart: unless-stopped
+
+  users:
+    build: ./services/users
+    ports:
+      - "8081:8081"
+    volumes:
+      - users_data:/data
+    restart: unless-stopped
+
+  trails:
+    build: ./services/trails
+    ports:
+      - "8082:8082"
+    environment:
+      USERS_URL: http://users:8081
+      NOTIFICATIONS_URL: http://notifications:8085
+      STATS_URL: http://stats:8086
+      INTERNAL_TOKEN: traillink-internal
+    volumes:
+      - trails_data:/data
+    restart: unless-stopped
+
+  posts:
+    build: ./services/posts
+    ports:
+      - "8083:8083"
+    environment:
+      USERS_URL: http://users:8081
+      TRAILS_URL: http://trails:8082
+      NOTIFICATIONS_URL: http://notifications:8085
+      STATS_URL: http://stats:8086
+      INTERNAL_TOKEN: traillink-internal
+    volumes:
+      - posts_data:/data
+    restart: unless-stopped
+
+  chat:
+    build: ./services/chat
+    ports:
+      - "8084:8084"
+    environment:
+      USERS_URL: http://users:8081
+      TRAILS_URL: http://trails:8082
+      NOTIFICATIONS_URL: http://notifications:8085
+    volumes:
+      - chat_data:/data
+    restart: unless-stopped
+
+  notifications:
+    build: ./services/notifications
+    ports:
+      - "8085:8085"
+    volumes:
+      - notifications_data:/data
+    restart: unless-stopped
+
+  stats:
+    build: ./services/stats
+    ports:
+      - "8086:8086"
+    volumes:
+      - stats_data:/data
+    restart: unless-stopped
+
+volumes:
+  users_data:
+  trails_data:
+  posts_data:
+  chat_data:
+  notifications_data:
+  stats_data:

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="trail_background">#F7F4EC</color>
+    <color name="trail_primary">#2E5D46</color>
+    <color name="trail_icon_background">#2E5D46</color>
+    <color name="trail_splash_background">#F7F4EC</color>
+</resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="trail_images"
+        path="trail_images/" />
+    <files-path
+        name="trail_media"
+        path="media/" />
+</paths>
