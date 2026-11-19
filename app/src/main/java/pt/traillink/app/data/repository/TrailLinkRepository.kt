@@ -15,6 +15,7 @@ import pt.traillink.app.data.local.OutboxDao
 import pt.traillink.app.data.remote.ApiErrors
 import pt.traillink.app.data.remote.NetworkMonitor
 import pt.traillink.app.data.remote.TrailLinkApi
+import pt.traillink.app.data.sync.IdRemapper
 import pt.traillink.app.data.sync.OutboxOperation
 import pt.traillink.app.data.sync.OutboxProcessor
 import pt.traillink.app.data.sync.SyncReport
@@ -159,7 +160,8 @@ class TrailLinkRepository(
             remote = {
                 val users = api().getUsers(query.ifBlank { null })
                 cache.upsertUsers(users, replaceAll = query.isBlank())
-                users
+                reapplyQueuedLocalEffects()
+                if (query.isBlank()) cache.users() else filterUsers(cache.users(), query)
             },
         )
     }
@@ -283,6 +285,15 @@ class TrailLinkRepository(
                     coverUrl = request.coverUrl,
                 )
                 cache.upsertTrails(listOf(trail), pending = true)
+                cache.upsertConversation(
+                    Conversation(
+                        id = LocalIds.new(LocalKind.CONVERSATION),
+                        trailId = localId,
+                        creatorId = me.id,
+                        permission = request.permission,
+                        members = listOf(Member(me.id, me.tag, role = "creator")),
+                    ),
+                )
                 OutboxOperation.CreateTrail(localId, request) to trail
             },
         )
@@ -298,6 +309,14 @@ class TrailLinkRepository(
                     ?: throw IllegalStateException("Este trilho ainda não está guardado no dispositivo.")
                 val joined = trail.copy(joiners = (trail.joiners + me.id).distinct())
                 cache.upsertTrails(listOf(joined))
+                val conversation = cache.conversationForTrail(realId)
+                if (conversation != null && conversation.members.none { it.id == me.id }) {
+                    cache.upsertConversation(
+                        conversation.copy(
+                            members = conversation.members + Member(me.id, me.tag, role = "member"),
+                        ),
+                    )
+                }
                 OutboxOperation.JoinTrail(realId, me.tag) to joined
             },
         )
@@ -546,9 +565,7 @@ class TrailLinkRepository(
         return loadFromCacheOrRemote(
             cached = { readCache(CacheKeys.lists(ownerId), listListSerializer).orEmpty() },
             remote = {
-                api().getLists(ownerId).also {
-                    writeCache(CacheKeys.lists(ownerId), it, listListSerializer)
-                }
+                cache.mergeRemoteLists(ownerId, api().getLists(ownerId))
             },
         )
     }
@@ -710,7 +727,9 @@ class TrailLinkRepository(
                 cache.notifications(me.id).sortedByDescending { it.createdAt }
             },
             remote = {
-                api().getNotifications().also { cache.replaceNotifications(me.id, it) }
+                cache.replaceNotifications(me.id, api().getNotifications())
+                reapplyQueuedLocalEffects()
+                cache.notifications(me.id).sortedByDescending { it.createdAt }
             },
         )
     }
@@ -774,7 +793,11 @@ class TrailLinkRepository(
         is OutboxOperation.CreateTrail -> {
             val trail = api().createTrail(operation.request)
             cacheTrail(trail)
-            runCatching { cacheConversation(api().getConversation(trail.id)) }
+            val localConversation = cache.conversationForTrail(operation.localId)
+            val serverConversation = runCatching { api().getConversation(trail.id) }.getOrNull()
+            if (serverConversation != null) {
+                cache.adoptServerConversation(localConversation?.id, serverConversation)
+            }
             trail.id
         }
         is OutboxOperation.JoinTrail -> {
@@ -797,14 +820,19 @@ class TrailLinkRepository(
         }
         is OutboxOperation.Follow -> {
             if (operation.unfollow) api().unfollow(operation.targetId) else api().follow(operation.targetId)
+            applyFollowLocally(requireSession(), operation.targetId, operation.unfollow)
             null
         }
         is OutboxOperation.MarkNotificationRead -> {
             api().markNotificationRead(operation.notificationId)
+            markNotificationReadLocally(requireSession().id, operation.notificationId)
             null
         }
-        // The local list already holds the same content; the remap only changes its id.
-        is OutboxOperation.CreateList -> api().createList(operation.request).id
+        is OutboxOperation.CreateList -> {
+            val list = api().createList(operation.request)
+            cache.replaceList(operation.localId, list)
+            list.id
+        }
         is OutboxOperation.AddToList -> {
             addToListRemote(requireSession(), operation.listId, operation.trailId)
             null
@@ -895,6 +923,31 @@ class TrailLinkRepository(
             throw cancellation
         } catch (throwable: Throwable) {
             ActionResult.Error(ApiErrors.userMessage(throwable, json))
+        }
+    }
+
+
+    /**
+     * Re-applies optimistic follow and notification-read changes after a server
+     * refresh, so a [getUsers] / [getNotifications] that arrives before the
+     * outbox is flushed does not overwrite work still waiting to be sent.
+     */
+    private suspend fun reapplyQueuedLocalEffects() {
+        val me = currentUser ?: return
+        val mappings = outboxDao.mappings().associate { it.localId to it.serverId }
+        outboxDao.all().forEach { row ->
+            val operation = runCatching {
+                json.decodeFromString(
+                    OutboxOperation.serializer(),
+                    IdRemapper.rewrite(row.payload, mappings),
+                )
+            }.getOrNull() ?: return@forEach
+            when (operation) {
+                is OutboxOperation.Follow -> applyFollowLocally(me, operation.targetId, operation.unfollow)
+                is OutboxOperation.MarkNotificationRead ->
+                    markNotificationReadLocally(me.id, operation.notificationId)
+                else -> Unit
+            }
         }
     }
 

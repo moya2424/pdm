@@ -162,6 +162,18 @@ interface ConversationDao {
     )
     suspend fun remapTrail(localId: String, serverId: String)
 
+    @Query("DELETE FROM conversations WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM conversations WHERE trailId = :trailId AND id != :keepId")
+    suspend fun deleteOthersForTrail(trailId: String, keepId: String)
+
+    @Query("UPDATE messages SET conversationId = :newId WHERE conversationId = :oldId")
+    suspend fun reassignMessages(oldId: String, newId: String)
+
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun deleteMessagesForConversation(conversationId: String)
+
     @Query("DELETE FROM conversations")
     suspend fun clear()
 

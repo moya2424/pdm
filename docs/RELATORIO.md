@@ -183,7 +183,11 @@ volta.
   o `TrailLinkRepository` usa para ler/escrever localmente. O `seed.json` continua a ser carregado
   na primeira execução (marca `meta:seeded`), por isso o modo demonstração sem backend mantém-se.
 - Uma atualização vinda do servidor (`replaceAll`) só apaga linhas já sincronizadas; linhas
-  `pending` ou com id local nunca se perdem num refresh.
+  `pending` ou com id local nunca se perdem num refresh. Nas listas de favoritos (documento
+  chave/valor, sem coluna `pending`) um `getLists` junta as listas ainda locais e os trilhos
+  acrescentados offline antes de gravar a resposta do servidor. Depois de um `getUsers` ou
+  `getNotifications`, o repositório volta a aplicar follows e notificações lidas que ainda
+  estejam na fila, para um refresh não desfazer trabalho por enviar.
 - O esquema é exportado para `app/schemas/` (`room.schemaLocation`), para se poder acompanhar a
   evolução da base de dados e escrever migrações.
 
@@ -202,7 +206,9 @@ volta.
   `id_mappings`, reescreve as linhas locais (incluindo referências noutras tabelas, por exemplo o
   `trailId` de um momento) e reescreve as operações seguintes da fila (`IdRemapper`). Assim é
   possível criar um trilho e publicar um momento nele sem rede, e ambos são enviados pela ordem
-  certa.
+  certa. Um trilho criado offline ganha logo um grupo local com o criador como membro; ao
+  sincronizar, esse grupo é trocado pelo do servidor e o id é remapeado. Entrar num trilho
+  sem rede também acrescenta o utilizador à conversa já em cache.
 - O reenvio pára no primeiro erro temporário (a ordem é preservada); uma operação rejeitada
   definitivamente é removida e a alteração otimista correspondente é descartada.
 - O reenvio é disparado de três formas: `OutboxSyncWorker` (WorkManager, trabalho único com
@@ -462,7 +468,7 @@ confirmação correta. Foram adicionados testes de contrato para evitar regress�
 
 ### 6.1 Testes automáticos
 
-Existem **46 testes unitários JVM**, todos a passar (28 originais e 18 novos):
+Existem **55 testes unitários JVM**, todos a passar:
 
 | Ficheiro | Testes | Cobertura |
 |----------|--------|-----------|
@@ -477,6 +483,7 @@ Existem **46 testes unitários JVM**, todos a passar (28 originais e 18 novos):
 | IdRemapperTest | 3 | Substituição de ids locais em JSON e deteção de ids locais |
 | RouteFilterTest | 4 | Primeiro ponto, saltos acima de 1 km, passo mínimo de 12 m, precisão máxima de 120 m |
 | RouteRecorderTest | 2 | Percurso com ruído filtrado como no emulador; pontos já existentes mantidos e fixes ignorados depois de parar |
+| OfflinePersistenceRepositoryTest | 9 | Repositório e Room: criação online visível depois offline; momento na fila com remap de id; listas de favoritos e follows que sobrevivem a um refresh antes do envio; grupo local ao criar ou entrar num trilho sem rede |
 
 Comando usado na validação (todas as tarefas terminaram com sucesso):
 
@@ -564,9 +571,9 @@ O mapa completo está em [`report.md`](report.md). Resumo:
    em `app/schemas/`.
 9. **Fila offline:** só as escritas listadas na secção 2.8 funcionam sem rede. Registo, edição
    de perfil, partilha, entrar num grupo, gerir membros e alterar a permissão do grupo continuam
-   a exigir ligação. O grupo de um trilho criado offline só fica disponível depois de o trilho
-   ser sincronizado. Uma avaliação feita offline mostra uma média calculada localmente até o
-   servidor responder.
+   a exigir ligação. O grupo de um trilho criado offline fica disponível de imediato, com o
+   criador como membro, e é associado ao grupo do servidor quando o trilho sincroniza. Uma
+   avaliação feita offline mostra uma média calculada localmente até o servidor responder.
 10. **Conflitos:** não há fusão de edições concorrentes; numa atualização o servidor prevalece,
     exceto nas linhas ainda pendentes.
 11. **Gravação em segundo plano:** não foi pedida a permissão `ACCESS_BACKGROUND_LOCATION`,
@@ -623,7 +630,7 @@ trabalho PDM/
 │       ├── domain/        modelos, GeoUtils, visibilidade, TrailQueryEngine, RouteFilter
 │       └── ui/            ecrãs Compose e ViewModels
 ├── app/schemas/           esquema exportado da base de dados Room
-├── app/src/test/          46 testes unitários (JVM e Robolectric)
+├── app/src/test/          55 testes unitários (JVM e Robolectric)
 ├── gradle/libs.versions.toml  catálogo de versões
 ├── backend/
 │   ├── docker-compose.yml

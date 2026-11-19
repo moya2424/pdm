@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import pt.traillink.app.domain.model.*
@@ -24,7 +25,7 @@ object CacheKeys {
 }
 
 /** Which kind of object a temporary local id belongs to (used when remapping). */
-enum class LocalKind { TRAIL, POST, COMMENT, MESSAGE, LIST }
+enum class LocalKind { TRAIL, POST, COMMENT, MESSAGE, LIST, CONVERSATION }
 
 /**
  * Local data source backed by Room: the repository reads every screen from here and
@@ -249,6 +250,10 @@ class CacheStore(
             LocalKind.COMMENT -> commentDao.delete(localId)
             LocalKind.MESSAGE -> conversationDao.deleteMessage(localId)
             LocalKind.LIST -> Unit
+            LocalKind.CONVERSATION -> {
+                conversationDao.reassignMessages(localId, serverId)
+                conversationDao.delete(localId)
+            }
         }
         kv.remapId(localId, serverId)
     }
@@ -256,13 +261,81 @@ class CacheStore(
     /** Removes the optimistic row of an operation the server rejected. */
     suspend fun discardLocal(kind: LocalKind, localId: String) {
         when (kind) {
-            LocalKind.TRAIL -> trailDao.delete(localId)
+            LocalKind.TRAIL -> {
+                trailDao.delete(localId)
+                conversationDao.forTrail(localId)?.let { row ->
+                    conversationDao.deleteMessagesForConversation(row.id)
+                    conversationDao.delete(row.id)
+                }
+            }
             LocalKind.POST -> postDao.delete(localId)
             LocalKind.COMMENT -> commentDao.delete(localId)
             LocalKind.MESSAGE -> conversationDao.deleteMessage(localId)
-            LocalKind.LIST -> Unit
+            LocalKind.LIST -> removeList(localId)
+            LocalKind.CONVERSATION -> {
+                conversationDao.deleteMessagesForConversation(localId)
+                conversationDao.delete(localId)
+            }
         }
     }
+
+
+    /**
+     * Keeps lists created offline (and optimistic trail ids added to an existing
+     * list) when a server refresh would otherwise replace the whole document.
+     */
+    suspend fun mergeRemoteLists(ownerId: String, remote: List<FavouriteList>): List<FavouriteList> {
+        val key = CacheKeys.lists(ownerId)
+        val local = get(key)?.let { decodeLists(it) }.orEmpty()
+        val pendingNew = local.filter { LocalIds.isLocal(it.id) }
+        val mergedRemote = remote.map { serverList ->
+            val localVersion = local.firstOrNull { it.id == serverList.id } ?: return@map serverList
+            serverList.copy(trailIds = (serverList.trailIds + localVersion.trailIds).distinct())
+        }
+        val merged = mergedRemote + pendingNew
+        put(key, CacheKeys.TYPE_LISTS, json.encodeToString(listListSerializer, merged))
+        return merged
+    }
+
+    /** Replaces the temporary local list with the list the server returned. */
+    suspend fun replaceList(localId: String, serverList: FavouriteList) {
+        val key = CacheKeys.lists(serverList.ownerId)
+        val existing = get(key)?.let { decodeLists(it) }.orEmpty()
+        val next = existing.filterNot { it.id == localId || it.id == serverList.id } + serverList
+        put(key, CacheKeys.TYPE_LISTS, json.encodeToString(listListSerializer, next))
+    }
+
+    suspend fun removeList(listId: String) {
+        kv.byType(CacheKeys.TYPE_LISTS).forEach { entry ->
+            val lists = decodeLists(entry.payload) ?: return@forEach
+            val filtered = lists.filterNot { it.id == listId }
+            if (filtered.size != lists.size) {
+                put(entry.key, CacheKeys.TYPE_LISTS, json.encodeToString(listListSerializer, filtered))
+            }
+        }
+    }
+
+    /**
+     * Swaps a temporary local group for the server conversation, moving any
+     * queued messages and remembering the id mapping so later outbox writes
+     * (for example a message sent while the trail was still local) use the
+     * real conversation id.
+     */
+    suspend fun adoptServerConversation(localConversationId: String?, server: Conversation) = db.withTransaction {
+        val localId = localConversationId?.takeIf { it != server.id }
+        if (localId != null) {
+            conversationDao.reassignMessages(localId, server.id)
+            conversationDao.delete(localId)
+            outboxDao.saveMapping(IdMappingEntity(localId, server.id))
+        }
+        conversationDao.deleteOthersForTrail(server.trailId, server.id)
+        writeConversation(server)
+    }
+
+    private val listListSerializer = ListSerializer(FavouriteList.serializer())
+
+    private fun decodeLists(raw: String): List<FavouriteList>? =
+        runCatching { json.decodeFromString(listListSerializer, raw) }.getOrNull()
 
     // ------------------------------------------------------------------ mapping
 
