@@ -159,9 +159,11 @@ A degradação graciosa existe nas duas pontas:
 - Todos os serviços são Node.js 20 + TypeScript + Express 4, mas são **independentes**: cada um
   tem `package.json`, código, modelo de dados e ficheiro de dados próprios. Nenhum serviço lê os
   dados de outro; quando precisa de informação, chama a API REST desse serviço.
-- **Persistência:** cada serviço guarda o seu estado num documento JSON (`data/db.json`), através
-  de `store.ts` (`load(seed)` / `save(data)`). Se o ficheiro não existir, é criado a partir dos
-  dados de demonstração do próprio serviço.
+- **Persistência:** cada serviço guarda o seu estado num documento JSON, através de `store.ts`
+  (`load(seed)` / `save(data)`). No Compose, os seis serviços com dados têm
+  `DATA_FILE=/data/db.json` e um volume montado em `/data`. Se o ficheiro ainda não existir no
+  volume, o serviço cria-o com a sementeira. Fora do Docker, o mesmo código usa `data/db.json`
+  na pasta do serviço. Os dados sobrevivem a parar, arrancar e recriar os contentores.
 - **Autenticação:** o serviço `users` emite um token com `{id, username}` em base64url. Os
   restantes serviços leem o id do utilizador do cabeçalho `Authorization` (função `uid`).
 
@@ -217,7 +219,10 @@ ratingCount}, joiners[], coverUrl }` e `Waypoint { index, lat, lng, label }`.
 pesquisa “perto de mim” filtra pela distância do primeiro ponto às coordenadas recebidas (raio
 por omissão de 25 km). Abrir um trilho incrementa as visualizações e envia um evento `view` ao
 `stats`. Criar um trilho envia um evento `publish` e notifica os seguidores do autor
-(`new_trail`); entrar num trilho notifica o criador (`join`).
+(`new_trail`); entrar num trilho notifica o criador (`join`). Na sementeira, a média e o número
+de avaliações de cada trilho coincidem com as avaliações guardadas em `posts`: Gerês fica a 5.0
+(uma avaliação de 5 estrelas) e Arrábida e a levada da Madeira ficam a 0 porque não têm
+avaliações.
 
 | Método | Caminho | Descrição | Respostas |
 |---|---|---|---|
@@ -247,7 +252,10 @@ exige que o leitor siga o autor (consulta a `users`); `group` exige que o leitor
 no trilho (consulta a `trails/lookup`). Publicar com visibilidade `group` exige ser membro do
 trilho. As avaliações de trilhos são agregadas e enviadas a `trails` por `PATCH /:id/stats`.
 Comentários, avaliações, publicações e partilhas geram notificações e eventos de estatística.
-Os textos de review e “o que pode melhorar” são limitados a 1200 caracteres.
+Quando as estrelas mudam, `posts` envia `rating` com `stars` e `previousStars`, para o
+histograma substituir o balde anterior. Quando o gosto muda, envia `like` ou `unlike`. O autor
+que avalia o próprio conteúdo atualiza as estatísticas, mas não recebe notificação. Os textos
+de review e “o que pode melhorar” são limitados a 1200 caracteres.
 
 | Método | Caminho | Descrição | Respostas |
 |---|---|---|---|
@@ -306,12 +314,31 @@ avgRating, ratingHistogram{"1".."5"}, activityByMonth{"AAAA-MM"} }`.
 
 **Lógica:** recebe eventos dos outros serviços e mantém o histórico agregado de cada autor. A
 média é recalculada a partir do histograma. Um utilizador sem eventos recebe estatísticas a
-zero.
+zero. A sementeira das quatro contas de demonstração é o agregado dos trilhos, momentos,
+comentários e avaliações de demonstração:
+
+| Conta | Publicações | Visualizações | Comentários | Gostos | Média | Histograma | Atividade |
+|---|---|---|---|---|---|---|---|
+| Ana | 4 (2 trilhos + 2 momentos) | 1214 | 2 | 126 | 4.5 | 4★×2, 5★×2 | 2026-10: 4 |
+| João | 3 (1 trilho + 2 momentos) | 890 | 1 | 131 | 0 | sem avaliações | 2026-09: 2, 2026-10: 1 |
+| Clube | 2 trilhos | 410 | 0 | 43 | 5.0 | 5★×1 | 2026-09: 1, 2026-10: 1 |
+| Inês | 2 (1 trilho + 1 momento) | 485 | 1 | 77 | 4.0 | 4★×1 | 2026-10: 2 |
+
+`publishedCount` soma trilhos e momentos do autor. `totalViews` e `totalLikes` somam os
+contadores desses conteúdos. `totalComments` conta os comentários nos momentos do autor. O
+histograma conta as avaliações de 1 a 5 estrelas nesses conteúdos, incluindo as do próprio
+autor (a da Ana no Gerês). `activityByMonth` na sementeira conta publicações pelo mês de
+`createdAt`.
+
+Um evento `rating` com `previousStars` retira uma unidade a esse balde quando as estrelas mudam
+e soma o balde novo se `stars` estiver entre 1 e 5. Sem `previousStars`, o pedido antigo só
+soma o balde novo. `like` soma um gosto; `unlike` subtrai um, com mínimo de zero, e não conta
+como atividade do mês. Os restantes eventos continuam a incrementar o mês corrente.
 
 | Método | Caminho | Descrição | Respostas |
 |---|---|---|---|
 | GET | `/users/:id` | Estatísticas do utilizador | 200 |
-| POST | `/events` | Regista evento `publish`, `view`, `comment`, `like`, `share` ou `rating` (com `stars`) | 200, 400 |
+| POST | `/events` | Regista `publish`, `view`, `comment`, `like`, `unlike`, `share` ou `rating` (`stars` e, na reavaliação, `previousStars`) | 200, 400 |
 
 ---
 
@@ -608,10 +635,10 @@ computador onde corre o Docker.
 1. **Autenticação simplificada:** o token é `{id, username}` em base64url, sem assinatura, e as
    passwords são guardadas em texto simples. Em produção seriam necessários JWT assinado e
    hashing de passwords.
-2. **Persistência em ficheiros JSON:** simples e suficiente para a demonstração, mas não
-   transacional. No `docker-compose.yml` cada serviço declara um volume em `/data`, mas os
-   serviços escrevem em `/app/data/db.json` (não é definida a variável `DATA_FILE`); por isso os
-   dados sobrevivem a `docker compose stop/start`, mas são repostos ao recriar os contentores.
+2. **Persistência em ficheiros JSON:** cada serviço grava um único `db.json`. No Compose o
+   ficheiro é `/data/db.json`, num volume, por isso os dados sobrevivem a parar, arrancar e
+   recriar os contentores. A escrita não é transacional: uma gravação interrompida pode
+   corromper o documento e levar o serviço a repor a sementeira.
 3. **Imagens em base64** dentro do JSON; um serviço de ficheiros seria mais adequado.
 4. **Notificações por polling** (WorkManager, mínimo 15 min), sem push (FCM).
 5. **Mapas:** os mosaicos do OpenStreetMap precisam de rede; não há mapas offline.
@@ -638,5 +665,5 @@ na criação de conteúdo, e tem uma base local Room com fila de alterações qu
 rede. A infraestrutura é formada por seis microserviços REST independentes e um gateway, em
 contentores Docker orquestrados com Docker Compose, desenhados para que a falha de um serviço
 não impeça o funcionamento dos restantes. As limitações listadas em 7.4 são os pontos a
-melhorar numa versão para produção, sobretudo a autenticação, a persistência e as notificações
-push.
+melhorar numa versão para produção, sobretudo a autenticação, o formato JSON dos serviços e as
+notificações push.

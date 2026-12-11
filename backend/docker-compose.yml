@@ -23,6 +23,8 @@ services:
     build: ./services/users
     ports:
       - "8081:8081"
+    environment:
+      DATA_FILE: /data/db.json
     volumes:
       - users_data:/data
     restart: unless-stopped
@@ -36,6 +38,7 @@ services:
       NOTIFICATIONS_URL: http://notifications:8085
       STATS_URL: http://stats:8086
       INTERNAL_TOKEN: traillink-internal
+      DATA_FILE: /data/db.json
     volumes:
       - trails_data:/data
     restart: unless-stopped
@@ -50,6 +53,7 @@ services:
       NOTIFICATIONS_URL: http://notifications:8085
       STATS_URL: http://stats:8086
       INTERNAL_TOKEN: traillink-internal
+      DATA_FILE: /data/db.json
     volumes:
       - posts_data:/data
     restart: unless-stopped
@@ -62,6 +66,7 @@ services:
       USERS_URL: http://users:8081
       TRAILS_URL: http://trails:8082
       NOTIFICATIONS_URL: http://notifications:8085
+      DATA_FILE: /data/db.json
     volumes:
       - chat_data:/data
     restart: unless-stopped
@@ -70,6 +75,8 @@ services:
     build: ./services/notifications
     ports:
       - "8085:8085"
+    environment:
+      DATA_FILE: /data/db.json
     volumes:
       - notifications_data:/data
     restart: unless-stopped
@@ -78,6 +85,8 @@ services:
     build: ./services/stats
     ports:
       - "8086:8086"
+    environment:
+      DATA_FILE: /data/db.json
     volumes:
       - stats_data:/data
     restart: unless-stopped

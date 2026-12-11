@@ -260,6 +260,8 @@ async function rateTarget(
   let rating = db.ratings.find(
     (r) => r.targetType === targetType && r.targetId === targetId && r.userId === userId,
   );
+  const previousStars = rating?.stars ?? 0;
+  const previousLiked = rating?.liked ?? false;
   if (rating) {
     rating.stars = stars;
     rating.liked = liked;
@@ -302,19 +304,27 @@ async function rateTarget(
       : (await getTrail(targetId))?.creatorId;
   const trail = targetType === 'trail' ? await getTrail(targetId) : null;
 
-  if (ownerId && ownerId !== userId) {
-    void (async () => {
-      const actor = await getUser(userId);
-      const who = actor?.tag || 'Alguém';
-      const title = targetType === 'trail' ? 'Nova avaliação num trilho' : 'Nova interação no teu momento';
-      const name = trail?.name || 'o teu conteúdo';
-      const body =
-        stars > 0
-          ? `${who} avaliou ${name} com ${stars} ${stars === 1 ? 'estrela' : 'estrelas'}`
-          : `${who} gostou de ${name}`;
-      await notify(ownerId, 'rating', title, body);
-      await ingestEvent(ownerId, 'rating', { stars });
-    })();
+  if (ownerId) {
+    const starsChanged = previousStars !== stars;
+    const likeChanged = previousLiked !== liked;
+    if (starsChanged || likeChanged || ownerId !== userId) {
+      void (async () => {
+        // previousStars lets stats replace the old histogram bucket instead of
+        // adding a second one. Like and unlike adjust totalLikes by one.
+        if (starsChanged) await ingestEvent(ownerId, 'rating', { stars, previousStars });
+        if (likeChanged) await ingestEvent(ownerId, liked ? 'like' : 'unlike');
+        if (ownerId === userId) return;
+        const actor = await getUser(userId);
+        const who = actor?.tag || 'Alguém';
+        const title = targetType === 'trail' ? 'Nova avaliação num trilho' : 'Nova interação no teu momento';
+        const name = trail?.name || 'o teu conteúdo';
+        const text =
+          stars > 0
+            ? `${who} avaliou ${name} com ${stars} ${stars === 1 ? 'estrela' : 'estrelas'}`
+            : `${who} gostou de ${name}`;
+        await notify(ownerId, 'rating', title, text);
+      })();
+    }
   }
 
   return { rating, aggregate: totals };
