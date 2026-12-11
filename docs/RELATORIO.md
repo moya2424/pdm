@@ -6,7 +6,9 @@
 | **Unidade curricular** | Programação de Dispositivos Móveis (PDM) |
 | **Instituição** | Faculdade de Ciências da Universidade do Porto (FCUP) |
 | **Ano letivo** | 2026/2027 |
-| **Autor** | Gonçalo Mota |
+| **Autores** | 202403407 — Matilde Pinho Alves |
+| | 202206935 — Gonçalo José de Matos Mota |
+| | ____________ — ________________________________ |
 | **Repositório** | <https://github.com/moya2424/pdm> |
 | **Data** | 11 de dezembro de 2026 |
 <!-- /capa -->
@@ -171,7 +173,7 @@ Os serviços também comunicam entre si, sempre por HTTP e com `AbortSignal.time
 | `posts` | `users` | `GET /:id` | Seguidores do autor (visibilidade `followers`) e `@tag`. |
 | `posts` | `trails` | `GET /lookup/:id`, `PATCH /:id/stats` | Membros do trilho (visibilidade `group`); atualizar média, contagem e gostos do trilho. |
 | `posts` | `notifications` | `POST /` | `new_post`, `comment`, `rating`, `share`. |
-| `posts` | `stats` | `POST /events` | `publish`, `comment`, `rating`, `share`. |
+| `posts` | `stats` | `POST /events` | `publish`, `comment`, `rating`, `like`, `unlike`, `share`. |
 | `chat` | `users` | `GET /:id` | `@tag` dos membros. |
 | `chat` | `trails` | `GET /lookup/:id` | Verificar se quem abre o grupo se juntou ao trilho. |
 | `chat` | `notifications` | `POST /` | `message` para os outros membros; `join` para o criador. |
@@ -182,8 +184,9 @@ Os serviços também comunicam entre si, sempre por HTTP e com `AbortSignal.time
 (idêntico nos seis serviços). O caminho vem da variável `DATA_FILE`; se não estiver definida, é
 `data/db.json` dentro da pasta de trabalho do processo. No arranque, `load(seed)` lê o ficheiro ou,
 se não existir ou estiver corrompido, grava e usa os dados semente definidos no próprio serviço.
-Cada alteração chama `save()`, que reescreve o ficheiro completo. O `docker-compose.yml` declara um
-volume nomeado por serviço montado em `/data` (ver limitação na secção 8).
+Cada alteração chama `save()`, que reescreve o ficheiro completo. No `docker-compose.yml`, os seis
+serviços com dados definem `DATA_FILE=/data/db.json` e montam um volume nomeado em `/data`, pelo
+que os dados sobrevivem a reinícios e à recriação dos contentores.
 
 **Cliente.** A base de dados Room `traillink_cache.db` (versão 2, 10 tabelas) é a fonte de verdade
 local. As preferências (token, utilizador da sessão, endereço da API, notificações ativas e ids de
@@ -212,12 +215,12 @@ Medido na verificação do backend (secção 7.3): com `notifications` e `stats`
 | Serviço | Build | Porta | Variáveis de ambiente | Volume | Depende de |
 |---|---|---|---|---|---|
 | `gateway` | `./services/gateway` | 8080:8080 | `USERS_URL`, `TRAILS_URL`, `POSTS_URL`, `CHAT_URL`, `NOTIFICATIONS_URL`, `STATS_URL` | — | os seis serviços |
-| `users` | `./services/users` | 8081:8081 | — | `users_data:/data` | — |
-| `trails` | `./services/trails` | 8082:8082 | `USERS_URL`, `NOTIFICATIONS_URL`, `STATS_URL`, `INTERNAL_TOKEN` | `trails_data:/data` | — |
-| `posts` | `./services/posts` | 8083:8083 | `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL`, `STATS_URL`, `INTERNAL_TOKEN` | `posts_data:/data` | — |
-| `chat` | `./services/chat` | 8084:8084 | `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL` | `chat_data:/data` | — |
-| `notifications` | `./services/notifications` | 8085:8085 | — | `notifications_data:/data` | — |
-| `stats` | `./services/stats` | 8086:8086 | — | `stats_data:/data` | — |
+| `users` | `./services/users` | 8081:8081 | `DATA_FILE` | `users_data:/data` | — |
+| `trails` | `./services/trails` | 8082:8082 | `USERS_URL`, `NOTIFICATIONS_URL`, `STATS_URL`, `INTERNAL_TOKEN`, `DATA_FILE` | `trails_data:/data` | — |
+| `posts` | `./services/posts` | 8083:8083 | `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL`, `STATS_URL`, `INTERNAL_TOKEN`, `DATA_FILE` | `posts_data:/data` | — |
+| `chat` | `./services/chat` | 8084:8084 | `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL`, `DATA_FILE` | `chat_data:/data` | — |
+| `notifications` | `./services/notifications` | 8085:8085 | `DATA_FILE` | `notifications_data:/data` | — |
+| `stats` | `./services/stats` | 8086:8086 | `DATA_FILE` | `stats_data:/data` | — |
 
 Todos os contentores usam `restart: unless-stopped` e partilham a rede predefinida criada pelo
 Compose, onde se resolvem pelo nome do serviço (`http://users:8081`, …). Cada `Dockerfile` parte
@@ -379,8 +382,11 @@ dessas avaliações e número de gostos.
 | `POST` | `/lists/:id/add` | token do dono; `{trailId}` | `200 FavouriteList` | `404`; `403` |
 
 As estrelas são limitadas a 0–5 e os textos a 1200 carateres. Ao avaliar um trilho, o serviço
-chama `PATCH /trails/:id/stats`; ao avaliar um momento, atualiza `post.stats.likes`. O dono do
-conteúdo recebe a notificação `rating` e o evento `rating` com as estrelas.
+chama `PATCH /trails/:id/stats`; ao avaliar um momento, atualiza `post.stats.likes`. Para as
+estatísticas do dono do conteúdo, quando as estrelas mudam é enviado o evento `rating` com
+`stars` e `previousStars` (a reavaliação substitui o balde anterior do histograma), e quando o
+gosto muda é enviado `like` ou `unlike`. O dono recebe a notificação `rating`, exceto quando
+avalia o próprio conteúdo.
 
 **Falhas.** `canView` consulta `users` e `trails` com cache de 30 s; se não responderem, momentos
 `followers` e `group` ficam ocultos. A verificação de grupo na criação só rejeita quando consegue
@@ -458,8 +464,12 @@ interface UserStats {
 | `POST` | `/events` | `{userId, type, stars?}` | `200 UserStats` | `400` |
 
 Efeito de cada evento: `publish` → `publishedCount + 1`; `view` → `totalViews + 1`; `comment` →
-`totalComments + 1`; `like` → `totalLikes + 1`; `rating` com 1–5 estrelas → histograma e
-recálculo da média; todos os eventos incrementam `activityByMonth` do mês corrente.
+`totalComments + 1`; `like` → `totalLikes + 1`; `unlike` → `totalLikes − 1` (mínimo 0); `rating`
+→ com `previousStars`, retira uma unidade ao balde anterior, soma o novo balde (1–5 estrelas) e
+recalcula a média. Todos os eventos, exceto `unlike`, incrementam `activityByMonth` do mês
+corrente. Os agregados semente das quatro contas de demonstração correspondem aos trilhos,
+momentos, comentários e avaliações semente (por exemplo, `u_ana`: 4 publicações, 1214
+visualizações, 126 gostos, média 4,5).
 
 ### 3.10 Autenticação, visibilidade e permissões
 
@@ -929,14 +939,15 @@ utilizado.
 ### 7.2 Verificação do backend
 
 Os sete serviços foram executados localmente com Node.js (`tsx src/index.ts`, `DATA_FILE` numa
-pasta temporária) e exercitados através do gateway com `curl`, a 11 de dezembro de 2026:
+pasta temporária) e exercitados através do gateway com `curl`, a 11 de dezembro de 2026, sobre a
+versão atual de `main`:
 
 | Pedido | Resultado |
 |---|---|
 | `GET /health` | `200` com os 6 prefixos |
 | `POST /api/users/login` com palavra-passe errada | `401` |
 | `GET /api/users?q=trail` | `200` `ana_trails`, `joao_outdoor`; sem `email` nem `password` |
-| `GET /api/trails?sort=rating` | `200` `t_estrela` (5,0), `t_geres` (4,9), `t_levada`, `t_sintra`, `t_arrabida`, `t_suspensos` |
+| `GET /api/trails?sort=rating` | `200` `t_geres` (5,0), `t_estrela` (5,0), `t_sintra` (4,5), `t_suspensos` (4,0), `t_arrabida` e `t_levada` (0) |
 | `GET /api/trails?lat=38.78&lng=-9.39&radius=40` | `200` apenas `t_sintra` |
 | `GET /api/posts` como visitante / como `ana_trails` | `200` 3 momentos públicos / 5 (inclui `followers` e `group`) |
 | `POST /api/trails` sem token / com 1 ponto / válido | `401` / `400` / `201` com `distanceKm` calculada |
@@ -952,6 +963,7 @@ pasta temporária) e exercitados através do gateway com `curl`, a 11 de dezembr
 | `POST /api/users/u_ana/follow` pela própria | `400` |
 | `GET /api/notifications` com / sem token | `200` (`rating`, `join`, …) / `401` |
 | `PATCH /api/trails/:id/stats` sem cabeçalho interno | `403` |
+| Avaliar `t_geres` com 3★ + gosto e depois reavaliar com 4★ sem gosto | `stats` de `u_ana`: gostos +1 e depois −1; balde 3★ +1 e depois transferido para 4★ (média 4,3 → 4,5) |
 | `notifications` e `stats` parados: `GET /api/stats/…` e `POST /api/trails` | `503 {"error":"service_unavailable","service":"stats"}` e `201` em 31 ms |
 
 ### 7.3 Arranque do backend
@@ -1021,18 +1033,17 @@ exemplo.
    não exigem autenticação; `GET /api/chat/:id/messages` não verifica se quem lê é membro e
    `POST /api/chat/:id/join` não verifica a adesão ao trilho. O `INTERNAL_TOKEN` tem um valor fixo
    no código e no Compose.
-3. **Volumes do Compose não usados.** Os volumes estão montados em `/data`, mas `DATA_FILE` não é
-   definido, pelo que cada serviço grava em `/app/data/db.json`, na camada do contentor. Os dados
-   resistem a reinícios, mas perdem-se quando o contentor é recriado (`docker compose down`, nova
-   imagem). Não há `healthcheck`; `depends_on` não espera que os serviços estejam prontos.
+3. **Sem verificações de saúde no Compose.** Não há `healthcheck` e `depends_on` não espera que
+   os serviços estejam prontos; só o gateway expõe `/health`.
 4. **Persistência em ficheiro JSON.** Cada escrita reescreve o ficheiro inteiro de forma síncrona,
-   sem transações nem suporte a várias instâncias; as imagens são guardadas como *data URL* dentro
+   sem transações nem suporte a várias instâncias (uma gravação interrompida pode corromper o
+   documento e levar o serviço a repor a semente); as imagens são guardadas como *data URL* dentro
    do JSON (pedidos limitados a 10 MB em `trails` e `posts`).
 5. **Permissão “Amigos”.** No servidor tem as mesmas regras de publicação que “Aberto”; a diferença
    é apenas descritiva.
-6. **Estatísticas incompletas.** Nenhum serviço emite o evento `like`, pelo que `totalLikes` no
-   `stats` não muda com novos gostos; as visualizações de momentos nunca são incrementadas; as de
-   trilhos contam cada abertura do detalhe com rede, mesmo repetida pelo mesmo utilizador.
+6. **Visualizações.** As visualizações de momentos nunca são incrementadas (não há endpoint que
+   o faça); as de trilhos contam cada abertura do detalhe com rede, mesmo repetida pelo mesmo
+   utilizador.
 7. **Edição e remoção.** A aplicação não edita nem apaga trilhos (o `PUT /trails/:id` existe mas não
    é usado), nem apaga momentos, comentários, listas ou trilhos de uma lista; não existe endpoint
    para obter um único momento (a aplicação filtra a lista).
@@ -1061,12 +1072,11 @@ exemplo.
   palavras-passe da semente da aplicação.
 - Rede interna para as rotas entre serviços (ou token interno por segredo), e verificação de
   membro nas leituras e entradas de conversas.
-- Definir `DATA_FILE=/data/db.json` no Compose, acrescentar `healthcheck` aos sete serviços e usar
-  `depends_on: condition: service_healthy`.
+- Acrescentar `healthcheck` aos sete serviços e usar `depends_on: condition: service_healthy`.
 - Substituir os ficheiros JSON por uma base de dados (PostgreSQL ou MongoDB) e guardar imagens num
   armazenamento de objetos, mantendo os contratos REST.
-- Emitir eventos `like` e `post_view`, contar visualizações únicas e distinguir de facto a
-  permissão “Amigos” (por exemplo, só seguidores mútuos).
+- Contar visualizações de momentos e visualizações únicas, e distinguir de facto a permissão
+  “Amigos” (por exemplo, só seguidores mútuos).
 - Edição e remoção de trilhos, momentos, comentários e listas.
 - Notificações push com FCM e pedido de `POST_NOTIFICATIONS` no primeiro login.
 - Descarga de zonas de mapa para uso offline e adaptação da qualidade das imagens ao tipo de

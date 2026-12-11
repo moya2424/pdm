@@ -27,11 +27,15 @@ Nenhum ficheiro de código (`app/`, `backend/`) foi alterado.
 - PDF: todas as páginas foram convertidas em imagem (`pdftoppm`) e revistas para detetar texto
   cortado, tabelas partidas ou diagramas sobrepostos.
 
-## Pontos encontrados no código que merecem atenção (não alterados)
+## Atualização após o merge com `origin/main` (PR #1)
 
-1. `backend/docker-compose.yml` monta volumes em `/data`, mas não define `DATA_FILE`; os dados
-   ficam em `/app/data/db.json` e perdem-se quando os contentores são recriados. Correção
-   sugerida: `environment: DATA_FILE: /data/db.json` em cada serviço.
-2. Não há `healthcheck` no Compose (o `README.md` e o relatório anterior não o diziam).
-3. A suite `./gradlew testDebugUnitTest lintDebug` não foi executada nesta revisão (requer o
+O PR #1 passou a definir `DATA_FILE=/data/db.json` no Compose, a enviar eventos `like`/`unlike` e
+`previousStars` ao `stats` e alinhou as estatísticas semente. O relatório foi atualizado para
+refletir essas alterações (secções 2.2, 2.3, 3.1, 3.6, 3.9, 7.2 e 8), e a verificação do backend
+foi repetida sobre a versão de `main`.
+
+## Pontos que continuam em aberto (não alterados)
+
+1. Não há `healthcheck` no Compose.
+2. A suite `./gradlew testDebugUnitTest lintDebug` não foi executada nesta revisão (requer o
    Android SDK 37); o relatório lista os 55 testes a partir do código.
