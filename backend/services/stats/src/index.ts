@@ -14,26 +14,31 @@ interface UserStats {
   activityByMonth: Record<string, number>; // YYYY-MM -> count
 }
 
+// Aggregates of the demo trails, posts, comments and ratings (trails + posts seeds).
+// publishedCount = trails + moments. totalViews and totalLikes sum those contents'
+// counters. totalComments counts comments on the author's moments. The histogram
+// counts every 1–5 star rating on that content, including the author's own.
+// activityByMonth counts publications by their createdAt month.
 const seed: UserStats[] = [
   {
-    userId: 'u_ana', publishedCount: 2, totalViews: 1102, totalComments: 2, totalLikes: 109,
-    avgRating: 4.7, ratingHistogram: { '1': 0, '2': 0, '3': 4, '4': 30, '5': 210 },
-    activityByMonth: { '2026-09': 1, '2026-10': 2 },
+    userId: 'u_ana', publishedCount: 4, totalViews: 1214, totalComments: 2, totalLikes: 126,
+    avgRating: 4.5, ratingHistogram: { '1': 0, '2': 0, '3': 0, '4': 2, '5': 2 },
+    activityByMonth: { '2026-10': 4 },
   },
   {
-    userId: 'u_joao', publishedCount: 2, totalViews: 350, totalComments: 1, totalLikes: 71,
-    avgRating: 4.8, ratingHistogram: { '1': 0, '2': 0, '3': 2, '4': 12, '5': 120 },
-    activityByMonth: { '2026-10': 1 },
+    userId: 'u_joao', publishedCount: 3, totalViews: 890, totalComments: 1, totalLikes: 131,
+    avgRating: 0, ratingHistogram: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
+    activityByMonth: { '2026-09': 2, '2026-10': 1 },
   },
   {
     userId: 'u_club', publishedCount: 2, totalViews: 410, totalComments: 0, totalLikes: 43,
-    avgRating: 4.3, ratingHistogram: { '1': 1, '2': 2, '3': 7, '4': 35, '5': 40 },
+    avgRating: 5, ratingHistogram: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 1 },
     activityByMonth: { '2026-09': 1, '2026-10': 1 },
   },
   {
-    userId: 'u_ines', publishedCount: 1, totalViews: 318, totalComments: 1, totalLikes: 46,
-    avgRating: 4.0, ratingHistogram: { '1': 0, '2': 0, '3': 1, '4': 8, '5': 4 },
-    activityByMonth: { '2026-10': 1 },
+    userId: 'u_ines', publishedCount: 2, totalViews: 485, totalComments: 1, totalLikes: 77,
+    avgRating: 4, ratingHistogram: { '1': 0, '2': 0, '3': 0, '4': 1, '5': 0 },
+    activityByMonth: { '2026-10': 2 },
   },
 ];
 
@@ -63,6 +68,26 @@ function recomputeAverage(stats: UserStats): void {
   stats.avgRating = count ? Math.round((total / count) * 10) / 10 : 0;
 }
 
+function shiftHistogram(histogram: Record<string, number>, stars: number, delta: number): void {
+  if (!(stars >= 1 && stars <= 5) || delta === 0) return;
+  const key = String(stars);
+  histogram[key] = Math.max(0, (histogram[key] || 0) + delta);
+}
+
+/**
+ * Applies a rating event. When `previousStars` is present, the old bucket is
+ * removed before the new one is added, so a second rating replaces the first.
+ * Callers that omit `previousStars` keep the original behaviour and only add.
+ */
+function applyRating(stats: UserStats, stars: unknown, body: Record<string, unknown>): void {
+  const value = Number(stars);
+  const hasPrevious = Object.prototype.hasOwnProperty.call(body, 'previousStars');
+  const previous = hasPrevious ? Number(body.previousStars) : null;
+  if (previous !== null && previous !== value) shiftHistogram(stats.ratingHistogram, previous, -1);
+  if (value !== previous) shiftHistogram(stats.ratingHistogram, value, 1);
+  if (hasPrevious || (value >= 1 && value <= 5)) recomputeAverage(stats);
+}
+
 app.get('/users/:id', (req, res) => {
   let stats = db.stats.find((s) => s.userId === req.params.id);
   if (!stats) {
@@ -71,30 +96,35 @@ app.get('/users/:id', (req, res) => {
   res.json(stats);
 });
 
-// Ingest an event (e.g. "view", "comment", "publish", "rating") — keeps history up to date.
+// Ingest an event (e.g. "view", "comment", "publish", "like", "unlike", "rating").
 app.post('/events', (req, res) => {
-  const { userId, type, stars } = req.body || {};
-  if (!userId || !type) return res.status(400).json({ error: 'userId and type required' });
+  const body = (req.body || {}) as Record<string, unknown>;
+  const userId = body.userId;
+  const type = body.type;
+  if (!userId || !type || typeof userId !== 'string' || typeof type !== 'string') {
+    return res.status(400).json({ error: 'userId and type required' });
+  }
   let stats = db.stats.find((s) => s.userId === userId);
   if (!stats) {
     stats = emptyStats(userId);
     db.stats.push(stats);
   }
   const month = new Date().toISOString().slice(0, 7);
+  // Removing a like corrects a counter; it is not a new month of activity.
+  let countsAsActivity = true;
   if (type === 'publish') stats.publishedCount += 1;
   if (type === 'view') stats.totalViews += 1;
   if (type === 'comment') stats.totalComments += 1;
   if (type === 'like') stats.totalLikes += 1;
-  if (type === 'share') stats.totalViews += 0;
-  if (type === 'rating') {
-    const value = Number(stars);
-    if (value >= 1 && value <= 5) {
-      const key = String(value);
-      stats.ratingHistogram[key] = (stats.ratingHistogram[key] || 0) + 1;
-      recomputeAverage(stats);
-    }
+  if (type === 'unlike') {
+    stats.totalLikes = Math.max(0, stats.totalLikes - 1);
+    countsAsActivity = false;
   }
-  stats.activityByMonth[month] = (stats.activityByMonth[month] || 0) + 1;
+  if (type === 'share') stats.totalViews += 0;
+  if (type === 'rating') applyRating(stats, body.stars, body);
+  if (countsAsActivity) {
+    stats.activityByMonth[month] = (stats.activityByMonth[month] || 0) + 1;
+  }
   save(db);
   res.json(stats);
 });
