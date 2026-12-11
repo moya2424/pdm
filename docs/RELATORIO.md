@@ -1,642 +1,1075 @@
-# Relatório do Trabalho Prático — TrailLink
+<!-- capa -->
+# TrailLink — Relatório do Trabalho Prático
 
-**Unidade curricular:** Programação de Dispositivos Móveis (PDM) — FCUP, 2026/2027
-**Autor:** Gonçalo Mota
-**Repositório:** <https://github.com/moya2424/pdm>
-**Data:** dezembro de 2026
-
-Este relatório descreve a aplicação TrailLink e, como pede o enunciado, o **desenho de cada
-módulo, o modelo de dados, as APIs e a interface**. Tudo o que aqui se descreve corresponde ao
-código do repositório: a aplicação Android em `app/` e os serviços em `backend/`.
-
----
-
-## 1. Introdução e descrição da aplicação
-
-### 1.1 Conceito
-
-O TrailLink é uma rede social de caminhadas para Android. O conteúdo principal são **trilhos**
-(percursos georreferenciados com início, fim e pontos intermédios) e **momentos** (fotos, stories
-e notas publicados num trilho). Cada trilho tem um **grupo de conversa** próprio, onde quem se
-junta ao trilho pode combinar a caminhada.
-
-**Público-alvo:** caminhantes, praticantes de trail running, ciclistas, montanhistas e famílias
-que querem descobrir percursos perto de si, registar os seus e partilhá-los com amigos ou com a
-comunidade.
-
-### 1.2 Funcionalidades principais
-
-- **Explorar:** pesquisa de trilhos por texto, categoria e zona; ordenação por data, avaliação,
-  visualizações e gostos; “Perto de mim” por GPS com raio; secção “Para ti”; separador
-  **Pessoas** para pesquisar e seguir utilizadores.
-- **Criar trilho:** desenho do percurso no mapa (OpenStreetMap) ou **gravação em direto por GPS**
-  num serviço em primeiro plano; capa por câmara ou galeria; distância calculada a partir dos
-  pontos.
-- **Momentos:** publicação de foto, story ou nota associada a um trilho, com visibilidade
-  pública, só para seguidores ou só para o grupo do trilho; feed “Para ti”, “Seguindo” e
-  “Tudo”.
-- **Interação:** avaliação de 0 a 5 estrelas, gosto, comentário escrito (review) e campo
-  “o que pode melhorar”; comentários nos momentos; partilha de trilhos e momentos com outros
-  utilizadores.
-- **Grupos:** uma conversa por trilho, com permissões *Aberto*, *Amigos* e *Anúncios* (só o
-  criador publica), adição de membros por `@tag` e remoção pelo criador.
-- **Perfil e painel:** username, `@tag`, descrição, interesses, seguidores, trilhos e momentos
-  publicados, listas de favoritos e painel de estatísticas (publicações, visualizações, gostos,
-  comentários, média e histograma de avaliações, atividade mensal).
-- **Notificações:** lista na aplicação com lidas/não lidas e notificações Android em segundo
-  plano.
-- **Funcionamento offline:** base de dados local Room, fila de alterações feitas sem rede e
-  envio automático quando a ligação volta.
-
-### 1.3 Cumprimento dos requisitos do enunciado
-
-| Requisito do enunciado | Como é cumprido no TrailLink |
+| | |
 |---|---|
-| Utilizadores registados e visitantes | Login/registo (`users`) ou “Continuar como visitante”. O visitante explora e pesquisa; criar, avaliar, comentar, seguir, favoritos e grupos pedem sessão. |
-| Ver e pesquisar conteúdos | `GET /api/trails?q=&category=&area=&sort=` e `GET /api/posts`; no modo offline a mesma pesquisa é feita localmente (`TrailQueryEngine`). |
-| Ver e pesquisar utilizadores | Separador Pessoas no Explorar (`GET /api/users?q=`) e ecrã de perfil de outra pessoa. |
-| Perfil com username, descrição e conteúdos | `ProfileScreen`: username, `@tag`, descrição, interesses, trilhos, momentos e listas. |
-| Conteúdos categorizados | Trilhos: 5 categorias (Caminhada, Trail running, Ciclismo, Montanhismo, Família) e 3 dificuldades. Momentos: tipo `story`, `photo` ou `note`. |
-| Apresentação por métricas (visitantes) | Ordenação por recentes, melhor avaliados, mais vistos e mais gostados. |
-| Organização por tipo de conteúdo | Filtro por categoria no Explorar e por tipo de publicação no feed. |
-| Conteúdos por interesses (registados) | “Para ti” no Explorar (interesses, criadores seguidos, avaliação) e no feed (seguidos, trilhos em que participa, interesses, gostos). |
-| Publicar conteúdos | Criar trilho e publicar momento. |
-| Comentar | Comentários nos momentos (`POST /api/posts/{id}/comments`). |
-| Avaliar | Estrelas 0–5, gosto, review e “o que pode melhorar” (`POST /api/posts/rate`, para trilhos e momentos). |
-| Listas de favoritos com nome | `POST /api/posts/lists` e `POST /api/posts/lists/{id}/add`; ecrã de favoritos. |
-| Partilhar com outros utilizadores | Folha de partilha in-app (`POST /api/posts/share`), que gera uma notificação ao destinatário. |
-| Dados locais ou ao vivo | Percurso desenhado no mapa ou gravado ao vivo por GPS; imagem da galeria ou tirada na câmara. |
-| Conteúdos caracterizados por tipo/métricas | Categoria, dificuldade, distância, ganho de elevação, visualizações, gostos, média e número de avaliações. |
-| Ordenação por data, avaliação, interações | `sort=date|rating|views|likes` nos trilhos e `sort=date|likes|views` nos momentos. |
-| Hardware do dispositivo | GPS (`LocationManager`, serviço em primeiro plano) e câmara (`TakePicture`). |
-| Histórico e painel de estatísticas | Serviço `stats` e painel no perfil, com histograma de avaliações e atividade por mês. |
-| Ferramentas sociais | Seguir/deixar de seguir, gostos, avaliações, chat de grupo, partilha. |
-| Notificações | Serviço `notifications`, ecrã de notificações e `NotificationSyncWorker`. |
-| *(Opcional)* Conteúdo offline | Room como cópia local; `seed.json` para a primeira execução sem servidor. |
-| *(Opcional)* Adaptação à conectividade | `NetworkMonitor`; escritas offline vão para a fila `pending_operations` e são enviadas ao voltar a rede. |
-| *(Opcional)* Fidelidade conforme o dispositivo | Parcial: imagens reduzidas a no máximo ~1600 px e JPEG 82 antes do envio; tema claro/escuro conforme o sistema. |
-| *(Opcional)* Degradação graciosa | Gateway devolve `503` estruturado; serviços tratam as dependências como opcionais (timeout de 2 s); a app mostra dados locais com aviso. |
-| Microserviços independentes | 6 serviços de domínio + gateway, cada um com modelo de dados, ficheiro de dados e API próprios. |
-| APIs REST | Pelo menos uma API REST por serviço (secção 3). |
-| Contentores Docker e Compose | Um `Dockerfile` por serviço e `backend/docker-compose.yml` com os 7 contentores. |
-| MVVM por módulo | 15 ViewModels, um por funcionalidade (secção 4). |
+| **Unidade curricular** | Programação de Dispositivos Móveis (PDM) |
+| **Instituição** | Faculdade de Ciências da Universidade do Porto (FCUP) |
+| **Ano letivo** | 2026/2027 |
+| **Autor** | Gonçalo Mota |
+| **Repositório** | <https://github.com/moya2424/pdm> |
+| **Data** | 11 de dezembro de 2026 |
+<!-- /capa -->
 
----
+<!-- toc -->
+## Índice
+
+1. [Resumo e introdução](#1-resumo-e-introdução)
+2. [Arquitetura global do sistema](#2-arquitetura-global-do-sistema)
+3. [Infraestrutura e microserviços](#3-infraestrutura-e-microserviços)
+4. [Arquitetura da aplicação Android](#4-arquitetura-da-aplicação-android)
+5. [Modelo de dados do cliente e sincronização offline](#5-modelo-de-dados-do-cliente-e-sincronização-offline)
+6. [Interface, hardware móvel e permissões](#6-interface-hardware-móvel-e-permissões)
+7. [Testes, verificação e execução](#7-testes-verificação-e-execução)
+8. [Limitações conhecidas e trabalho futuro](#8-limitações-conhecidas-e-trabalho-futuro)
+<!-- /toc -->
+
+## 1. Resumo e introdução
+
+### 1.1 Resumo
+
+O TrailLink é uma aplicação Android nativa para quem caminha, corre ou pedala ao ar livre. Os
+conteúdos centrais são **trilhos** — percursos georreferenciados com pontos de passagem, distância,
+desnível, categoria e dificuldade — e **momentos** — fotografias, stories e notas associados a um
+trilho. À volta destes conteúdos existe uma camada social: perfis, seguidores, avaliações, gostos,
+comentários, listas de favoritos, partilha entre utilizadores, um grupo de conversa por trilho e
+notificações.
+
+O cliente está escrito em **Kotlin com Jetpack Compose** e segue o padrão **MVVM**. Comunica por
+REST com **seis microserviços TypeScript/Express** colocados atrás de um **API gateway**, cada um
+no seu contentor Docker e orquestrados com **Docker Compose**. A aplicação é *offline-first*: lê
+sempre de uma base de dados **Room** local, usa a rede para a atualizar e guarda numa fila
+(*outbox*) as escritas feitas sem ligação, reenviando-as quando a rede volta.
+
+Este relatório descreve, como pede o enunciado, o desenho de cada módulo, o modelo de dados, as
+APIs e a interface. Tudo o que é descrito corresponde ao código atual do repositório (`app/` e
+`backend/`).
+
+### 1.2 Contexto, público-alvo e objetivos
+
+**Público-alvo:** caminhantes de fim de semana, praticantes de trail running, ciclistas de
+montanha, montanhistas, famílias e clubes de atividades ao ar livre que querem descobrir percursos,
+registar os seus e combinar caminhadas em grupo.
+
+**Tipo de conteúdos:**
+
+- *Conteúdo georreferenciado* — trilhos com lista ordenada de pontos (latitude, longitude,
+  etiqueta), desenhados no mapa OpenStreetMap ou gravados em direto com o GPS.
+- *Conteúdo social* — momentos (`story`, `photo`, `note`) com visibilidade pública, só para
+  seguidores ou só para o grupo do trilho; avaliações de 0 a 5 estrelas com gosto, opinião e
+  sugestão de melhoria; comentários; mensagens de grupo.
+
+**Objetivos do projeto:**
+
+1. Cumprir todos os requisitos funcionais do enunciado numa aplicação utilizável por visitantes e
+   por utilizadores registados.
+2. Separar o backend em serviços web independentes, cada um com modelo de dados e interface REST
+   próprios, em contentores Docker integrados por Docker Compose.
+3. Desenhar cliente e servidor para degradarem graciosamente: falhas de um serviço, do gateway ou
+   da rede não devem impedir o uso da aplicação.
+4. Explorar o hardware do dispositivo: GPS (incluindo gravação com o ecrã desligado), câmara,
+   galeria e notificações do sistema.
+
+### 1.3 Funcionalidades principais
+
+| Área | Funcionalidades |
+|---|---|
+| **Explorar** | Pesquisa de trilhos por texto (nome, zona, descrição); filtro por categoria; ordenação por recentes, melhor avaliados, mais vistos e mais gostados; “Perto de mim” com GPS (raio de 80 km); secção “Para ti” para utilizadores com sessão; modo **Pessoas** para pesquisar e seguir utilizadores. |
+| **Momentos** | Feed com os modos “Para ti”, “Seguindo” e “Tudo” e filtro por tipo; gosto, comentário e partilha. |
+| **Criar** | Novo trilho (pontos tocados no mapa, ponto da localização atual ou gravação GPS em serviço de primeiro plano; nome, zona, categoria, dificuldade, desnível, descrição, permissão do grupo e capa) e novo momento (trilho, tipo, visibilidade, legenda, foto da câmara ou da galeria). |
+| **Detalhe do trilho** | Mapa com o percurso, início e fim, distância, desnível, estatísticas, avaliação com estrelas/gosto/opinião/melhoria, lista de opiniões, juntar-se ao trilho, abrir o grupo, momentos do trilho, partilhar e guardar numa lista. |
+| **Grupos** | Uma conversa por trilho; permissões *Aberto*, *Amigos* e *Anúncios*; o criador adiciona membros por `@tag`, remove membros e muda a permissão. |
+| **Perfil** | Username, `@tag`, descrição, interesses, seguidores/seguidos, separadores Trilhos, Momentos e Listas, painel de estatísticas (publicações, visualizações, gostos, comentários, média e histograma de avaliações, atividade por mês) e edição do perfil. |
+| **Notificações** | Lista na aplicação com estado lido/não lido e “marcar todas”; contador no sino; notificações Android geradas em segundo plano por WorkManager. |
+| **Definições** | Conta, endereço do servidor, notificações, número de alterações por enviar, “Sincronizar agora”, “Restaurar cache offline” e informação da versão. |
+
+### 1.4 Matriz de requisitos da aplicação
+
+| # | Requisito do enunciado | Estado | Implementação no TrailLink |
+|---|---|---|---|
+| 1 | Utilizadores registados e não registados | Cumprido | A aplicação arranca em Explorar sem sessão. `AuthScreen` permite entrar, registar ou “continuar como visitante”. Ações de escrita chamam `onRequireAuth()`. Serviço `users` (`/register`, `/login`). |
+| 2 | Ver e pesquisar conteúdos | Cumprido | `GET /api/trails?q=&category=&area=&sort=&lat=&lng=&radius=`; `GET /api/posts`. Offline, a mesma pesquisa é feita por `TrailQueryEngine` sobre o Room. Feed de momentos com filtro por tipo. |
+| 3 | Ver e pesquisar utilizadores registados | Cumprido | Modo **Pessoas** em Explorar (`ExploreUiState.visiblePeople`, sobre `GET /api/users`); ecrã `person/{id}`; `GET /api/users?q=` usado para adicionar membros por `@tag`. |
+| 4 | Perfil próprio | Cumprido | `ProfileScreen` + `ProfileViewModel`; edição de descrição e interesses (`PUT /api/users/:id`). |
+| 5 | Perfil com username, descrição e conteúdos | Cumprido | Cabeçalho com username, `@tag`, descrição, interesses, data de adesão e seguidores; separadores Trilhos, Momentos e Listas. |
+| 6 | Conteúdos categorizados | Cumprido | `Category` (Caminhada, Trail running, Ciclismo, Montanhismo, Família), `Difficulty` (Fácil, Moderado, Difícil) e `PostType` (Story, Foto, Nota). |
+| 7 | Apresentação para visitantes por classificações, visualizações, interações | Cumprido | `SortOption`: Recentes, Melhor avaliados (`avgRating`), Mais vistos (`views`), Mais gostados (`likes`), no servidor e no `TrailQueryEngine`. |
+| 8 | Organização por tipo/categoria | Cumprido | Chips de categoria em Explorar; filtro por tipo de momento no feed. |
+| 9 | Apresentação para registados por interesses/métricas (“Para ti”) | Cumprido | `ExploreUiState.forYou` (interesses, criadores seguidos, avaliação; 5 trilhos) e modo “Para ti” do feed (`FeedUiState.visiblePosts`). |
+| 10 | Publicar novos conteúdos | Cumprido | `CreateTrailScreen`/`CreateTrailViewModel` (`POST /api/trails`) e `CreatePostScreen`/`CreatePostViewModel` (`POST /api/posts`). |
+| 11 | Comentar conteúdos | Cumprido | Comentários nos momentos (`POST /api/posts/:id/comments`) e opinião escrita nas avaliações de trilhos. |
+| 12 | Avaliar conteúdos | Cumprido | 0–5 estrelas, gosto, opinião e melhoria (`POST /api/posts/rate`, alvo `trail` ou `post`); gostos em momentos. |
+| 13 | Listas de interesses com nome personalizado | Cumprido | `SaveToListDialog` cria listas e adiciona trilhos (`POST /api/posts/lists`, `/lists/:id/add`); `FavouritesScreen`; separador Listas do perfil. |
+| 14 | Partilhar conteúdos com outros utilizadores | Cumprido | `ShareSheet` (trilhos e momentos) → `POST /api/posts/share` → notificação `share` para o destinatário. |
+| 15 | Publicação com dados guardados ou ao vivo | Cumprido | Pontos tocados no mapa e fotos da galeria (dados existentes); gravação GPS em direto e fotos da câmara (dados ao vivo). |
+| 16 | Conteúdos caracterizados por tipo e métricas | Cumprido | `distanceKm` (Haversine sobre os pontos), `elevationGainM`, `difficulty`, `category`, `views`, `likes`, `avgRating`, `ratingCount`. |
+| 17 | Ordenação por data, classificação, interações | Cumprido | Trilhos: `date`, `rating`, `views`, `likes`. Momentos no servidor: `date`, `likes`, `views`; no feed, data ou pontuação “Para ti”. |
+| 18 | Uso de hardware específico | Cumprido | GPS (`LocationTracker`, `RouteRecordingService` com `foregroundServiceType="location"`), câmara (`TakePicture` + `FileProvider`), galeria (Photo Picker), EXIF, notificações. |
+| 19 | Histórico e painel de estatísticas | Cumprido | Separadores Trilhos/Momentos do perfil e painel com publicações, visualizações, gostos, comentários, média, histograma de avaliações e atividade mensal (serviço `stats`). |
+| 20 | Ferramentas sociais | Cumprido | Seguir/deixar de seguir, gostos, avaliações, comentários, chat de grupo por trilho com permissões e gestão de membros. |
+| 21 | Notificações | Cumprido | Serviço `notifications` (tipos `new_trail`, `new_post`, `join`, `message`, `share`, `rating`, `comment`), ecrã de notificações e `NotificationSyncWorker`. |
+| 22 | *(Opcional)* Conteúdos offline | Cumprido | Room como fonte de verdade, `seed.json` no primeiro arranque, outbox com reenvio. |
+| 23 | *(Opcional)* Funcionalidades adaptadas à conectividade | Cumprido | `NetworkMonitor`; aviso “Modo offline”; escritas em fila; ações que exigem rede avisam; `WorkManager` com restrição `CONNECTED`; Definições mostram o estado e as alterações pendentes. |
+| 24 | *(Opcional)* Fidelidade adaptada ao dispositivo/conectividade | Parcial | Adaptação ao dispositivo: imagens reduzidas (lado maior ≤ 1600 px, JPEG 82 %) e com rotação EXIF antes do envio; GPS com recurso ao fornecedor de rede quando o GPS está desligado; mosaicos do mapa escalados ao DPI; tema claro/escuro. Não há variação de qualidade em função do tipo de ligação. |
+| 25 | *(Opcional)* Degradação graciosa | Cumprido | Gateway devolve `503` estruturado; efeitos laterais entre serviços com *timeout* de 2 s e falhas ignoradas; cliente recorre ao Room e enfileira escritas (secção 2.4). |
+
+### 1.5 Requisitos de infraestrutura
+
+| # | Requisito | Estado | Implementação |
+|---|---|---|---|
+| 1 | Cada serviço com desenho, modelo de dados e interface próprios | Cumprido | `users`, `trails`, `posts`, `chat`, `notifications` e `stats` têm interfaces TypeScript, dados semente e ficheiro JSON próprios (secção 3). |
+| 2 | Serviços web independentes | Cumprido | Cada serviço é uma aplicação Express separada (`package.json`, `tsconfig.json`, `Dockerfile` e porta próprios); comunicam apenas por HTTP. |
+| 3 | Dados acessíveis por REST | Cumprido | Todos os dados são expostos por endpoints REST/JSON (mais de 40 rotas), acessíveis através do gateway em `/api/<serviço>`. |
+| 4 | Cada serviço num contentor Docker | Cumprido | Sete `Dockerfile` (`node:20-alpine`), um por serviço incluindo o gateway. |
+| 5 | Integração com Docker Compose | Cumprido | `backend/docker-compose.yml` define os 7 serviços, portas, variáveis de ambiente e volumes. |
+| 6 | Desenho para degradação graciosa | Cumprido | Proxy com resposta `503`; chamadas internas *best-effort*; leituras de permissão com cache de 30 s no `posts` (secção 2.4). |
+
+### 1.6 Requisitos de arquitetura móvel
+
+| Requisito | Implementação |
+|---|---|
+| Desenho modular MVVM por módulo | Cada módulo de `ui/` tem um ecrã Compose e um `ViewModel` com `StateFlow<XxxUiState>` imutável (15 ViewModels, secção 4.6). Os ViewModels dependem apenas do `TrailLinkRepository`, que esconde Room, Retrofit e outbox. |
+| Degradação graciosa no cliente | `loadFromCacheOrRemote` (leitura com recurso ao Room), `offlineCapable` (escrita local + outbox), `NetworkMonitor`, aviso “Modo offline”, mensagens de erro por tipo de falha (`ApiErrors`) e reenvio automático por WorkManager. |
 
 ## 2. Arquitetura global do sistema
 
-### 2.1 Visão geral
+### 2.1 Visão cliente-servidor
 
-O sistema é cliente–servidor distribuído. A aplicação Android fala apenas com o **gateway**; o
-gateway encaminha cada prefixo `/api/<serviço>` para o contentor do respetivo microserviço. Os
-serviços comunicam entre si por REST interno, sempre de forma opcional (ver 2.3).
+![Arquitetura global do TrailLink](img/arquitetura.svg)
 
-<!-- svg:arquitetura -->
-```
-Android (Compose + MVVM + Room + WorkManager)
-        │  HTTP/JSON  http://10.0.2.2:8080/
-        ▼
-   gateway :8080 ── /api/users ─────────► users :8081
-                 ── /api/trails ────────► trails :8082
-                 ── /api/posts ─────────► posts :8083
-                 ── /api/chat ──────────► chat :8084
-                 ── /api/notifications ─► notifications :8085
-                 ── /api/stats ─────────► stats :8086
-```
+*Figura 1 — Arquitetura global: aplicação Android, gateway e seis microserviços em Docker Compose.*
 
-### 2.2 Comunicação emulador–gateway
+O sistema tem três níveis:
 
-- O endereço por omissão está em `app/build.gradle.kts`:
-  `buildConfigField("String", "DEFAULT_API_BASE", "\"http://10.0.2.2:8080/\"")`. No emulador,
-  `10.0.2.2` é o computador anfitrião, onde o Docker publica a porta 8080 do gateway.
-- O endereço pode ser alterado em **Perfil → Definições → Servidor** (guardado em DataStore),
-  por exemplo para o IP local do computador quando se usa um telemóvel real.
-- O cliente usa Retrofit 3 + OkHttp 5 com kotlinx.serialization (timeouts de 12 s na ligação e
-  25 s na leitura/escrita) e envia o token de sessão no cabeçalho `Authorization: Bearer`.
-- O manifesto ativa `usesCleartextTraffic`, porque o backend local corre em HTTP.
+1. **Cliente Android** — interface Compose, ViewModels, repositório, base de dados Room, cliente
+   Retrofit, *workers* do WorkManager e acesso ao hardware.
+2. **API gateway** (`gateway`, porta 8080) — único ponto de entrada público. Encaminha
+   `/api/users`, `/api/trails`, `/api/posts`, `/api/chat`, `/api/notifications` e `/api/stats`
+   para o serviço respetivo, removendo o prefixo (`pathRewrite`).
+3. **Microserviços** (portas 8081–8086) — cada um com o seu modelo de dados e o seu ficheiro JSON.
 
-### 2.3 Degradação graciosa e offline-first
+### 2.2 Comunicação
 
-A degradação graciosa existe nas duas pontas:
+O cliente usa Retrofit 3 sobre OkHttp 5 com conversão `kotlinx.serialization`. Dois interceptores
+completam cada pedido:
 
-**No servidor**
+- `AuthInterceptor` acrescenta `Authorization: Bearer <token>` quando há sessão.
+- `BaseUrlInterceptor` reescreve esquema, anfitrião e porta com o endereço guardado nas
+  Definições, para mudar entre emulador (`http://10.0.2.2:8080/`), IP da rede local ou outro
+  servidor sem reconstruir a aplicação.
 
-- O gateway usa `http-proxy-middleware`; se um serviço não responder, devolve
-  `503 {"error":"service_unavailable","service":"<nome>"}` em vez de falhar por completo. O
-  gateway não interpreta o corpo dos pedidos (sem `express.json()`), para não bloquear POST/PUT.
-- As chamadas entre serviços (`getJson`, `notify`, `ingestEvent`) têm timeout de 2 s e apanham
-  todas as exceções. Criar um trilho, publicar um momento ou enviar uma mensagem funciona mesmo
-  com `notifications` ou `stats` em baixo; as notificações e estatísticas são “best effort”.
+Os tempos limite são de 12 s para ligar e 25 s para leitura e escrita. O gateway não faz *parse*
+do corpo (`express.json()` não é usado) para que o proxy reencaminhe os pedidos POST/PUT intactos.
 
-**No cliente**
+Os serviços também comunicam entre si, sempre por HTTP e com `AbortSignal.timeout(2000)`:
 
-- Leituras (`loadFromCacheOrRemote`): sem rede, o repositório devolve logo os dados da base
-  local; com rede tenta o servidor e, se falhar, volta aos dados locais. O resultado traz
-  `fromCache = true` e os ecrãs mostram um aviso de conteúdo guardado no dispositivo
-  (`OfflineNotice`).
-- Escritas (`offlineCapable`): se não houver rede ou o erro for temporário (falha de I/O, HTTP
-  5xx, 408 ou 429), a alteração é aplicada localmente, guardada na fila `pending_operations` e
-  enviada mais tarde. Erros definitivos (400, 403, …) aparecem ao utilizador com mensagens em
-  português (`ApiErrors`).
-- Na primeira execução, `seed.json` (4 utilizadores, 6 trilhos, 5 momentos, 3 conversas, entre
-  outros) preenche a base local, para a aplicação ter conteúdo mesmo sem servidor. O login
-  funciona offline com as contas de demonstração guardadas localmente.
-
----
-
-## 3. Infraestrutura e desenho dos microserviços
-
-### 3.1 Docker Compose
-
-- `backend/docker-compose.yml` define 7 serviços: `gateway`, `users`, `trails`, `posts`,
-  `chat`, `notifications` e `stats`, cada um construído a partir de `services/<nome>/Dockerfile`
-  (`node:20-alpine`, `npm install`, `npm start` com `tsx`).
-- Cada serviço publica a sua porta (8080–8086) e tem `restart: unless-stopped`. O gateway
-  depende (`depends_on`) dos seis serviços e recebe os seus URLs por variáveis de ambiente
-  (`USERS_URL`, `TRAILS_URL`, …). `trails`, `posts` e `chat` recebem os URLs dos serviços de que
-  dependem; `trails` e `posts` partilham o `INTERNAL_TOKEN` usado na chamada interna de
-  estatísticas.
-- Todos os serviços são Node.js 20 + TypeScript + Express 4, mas são **independentes**: cada um
-  tem `package.json`, código, modelo de dados e ficheiro de dados próprios. Nenhum serviço lê os
-  dados de outro; quando precisa de informação, chama a API REST desse serviço.
-- **Persistência:** cada serviço guarda o seu estado num documento JSON (`data/db.json`), através
-  de `store.ts` (`load(seed)` / `save(data)`). Se o ficheiro não existir, é criado a partir dos
-  dados de demonstração do próprio serviço.
-- **Autenticação:** o serviço `users` emite um token com `{id, username}` em base64url. Os
-  restantes serviços leem o id do utilizador do cabeçalho `Authorization` (função `uid`).
-
-| Serviço | Porta | Responsabilidade | Depende de |
+| Origem | Destino | Chamada | Para quê |
 |---|---|---|---|
-| gateway | 8080 | Ponto de entrada único, encaminhamento e `/health` | todos |
-| users | 8081 | Contas, perfis, seguidores/seguindo | — |
-| trails | 8082 | Trilhos, percursos, pesquisa, participação | users, notifications, stats |
-| posts | 8083 | Momentos, comentários, avaliações, partilhas, favoritos | users, trails, notifications, stats |
-| chat | 8084 | Conversas de grupo, membros, mensagens, permissões | users, trails, notifications |
-| notifications | 8085 | Notificações por utilizador e estado de leitura | — |
-| stats | 8086 | Estatísticas agregadas por utilizador | — |
+| `trails` | `users` | `GET /:id` | Seguidores e `@tag` do autor (notificar novo trilho; nome de quem se junta). |
+| `trails` | `notifications` | `POST /` | `new_trail` para seguidores; `join` para o criador. |
+| `trails` | `stats` | `POST /events` | Eventos `publish` e `view`. |
+| `posts` | `users` | `GET /:id` | Seguidores do autor (visibilidade `followers`) e `@tag`. |
+| `posts` | `trails` | `GET /lookup/:id`, `PATCH /:id/stats` | Membros do trilho (visibilidade `group`); atualizar média, contagem e gostos do trilho. |
+| `posts` | `notifications` | `POST /` | `new_post`, `comment`, `rating`, `share`. |
+| `posts` | `stats` | `POST /events` | `publish`, `comment`, `rating`, `share`. |
+| `chat` | `users` | `GET /:id` | `@tag` dos membros. |
+| `chat` | `trails` | `GET /lookup/:id` | Verificar se quem abre o grupo se juntou ao trilho. |
+| `chat` | `notifications` | `POST /` | `message` para os outros membros; `join` para o criador. |
 
-### 3.2 Gateway (8080)
+### 2.3 Persistência
 
-**Desenho:** proxy sem estado. Cada prefixo é reescrito (`/api/trails/x` → `/x`) e enviado ao
-serviço correspondente; em caso de erro responde `503` com o nome do serviço.
+**Servidor.** Cada serviço guarda o seu estado num único ficheiro JSON através de `store.ts`
+(idêntico nos seis serviços). O caminho vem da variável `DATA_FILE`; se não estiver definida, é
+`data/db.json` dentro da pasta de trabalho do processo. No arranque, `load(seed)` lê o ficheiro ou,
+se não existir ou estiver corrompido, grava e usa os dados semente definidos no próprio serviço.
+Cada alteração chama `save()`, que reescreve o ficheiro completo. O `docker-compose.yml` declara um
+volume nomeado por serviço montado em `/data` (ver limitação na secção 8).
 
-| Método | Caminho | Descrição |
+**Cliente.** A base de dados Room `traillink_cache.db` (versão 2, 10 tabelas) é a fonte de verdade
+local. As preferências (token, utilizador da sessão, endereço da API, notificações ativas e ids de
+notificações já mostradas) ficam no DataStore `traillink_prefs`.
+
+### 2.4 Degradação graciosa
+
+| Camada | Situação | Comportamento |
 |---|---|---|
-| GET | `/health` | `{"status":"ok","services":[...]}` com a lista de prefixos |
-| GET | `/` | Identificação do gateway |
-| * | `/api/users/*` … `/api/stats/*` | Encaminhamento para o serviço respetivo |
+| Gateway | Serviço de destino em baixo | `onError` do proxy responde `503 {"error":"service_unavailable","service":"<nome>"}`; o gateway e os restantes serviços continuam a funcionar. |
+| Serviços | `notifications` ou `stats` indisponíveis | Notificações e eventos são *best-effort*: o `fetch` falha ao fim de 2 s, o erro é ignorado e a escrita principal (trilho, momento, comentário…) é concluída. |
+| `posts` | `trails` não sincronizou estatísticas | `syncTrailStats` falha em silêncio; o trilho é corrigido na avaliação seguinte. |
+| `posts` | `users`/`trails` indisponíveis ao filtrar | `canView` devolve `false` para momentos não públicos (falha fechada); pedidos `GET` a outros serviços ficam em cache 30 s. |
+| Cliente — leitura | Sem rede, *timeout* ou erro | `loadFromCacheOrRemote` devolve o conteúdo do Room com `fromCache = true`; o ecrã mostra “Modo offline”. |
+| Cliente — escrita | Sem rede, `IOException`, `5xx`, `408`, `429` | `offlineCapable` aplica a alteração no Room e coloca-a na outbox; é reenviada mais tarde. |
+| Cliente — erro do servidor | `4xx` | A mensagem é traduzida por `ApiErrors.userMessage` (por exemplo “Não tens permissão para esta ação.”). |
+| Cliente — sem dados | Primeiro arranque sem rede | `seed.json` popula o Room com 4 utilizadores, 6 trilhos, 5 momentos, grupos e notificações. |
 
-### 3.3 Serviço `users` (8081)
+Medido na verificação do backend (secção 7.3): com `notifications` e `stats` parados, `POST
+/api/trails` respondeu `201` em 31 ms e `GET /api/stats/users/u_ana` respondeu `503` estruturado.
 
-**Modelo:** `User { id, username, tag, email, password, description, avatarUrl, interests[],
-followers[], following[], createdAt }`. As respostas públicas nunca incluem `email` nem
-`password`. As relações de seguir ficam guardadas nos dois lados (`followers` do alvo e
-`following` de quem segue).
+## 3. Infraestrutura e microserviços
 
-| Método | Caminho | Descrição | Respostas |
-|---|---|---|---|
-| POST | `/register` | Cria conta (`username`, `email`, `password`, `description`) e devolve `{token, user}` | 201, 400, 409 |
-| POST | `/login` | Autentica e devolve `{token, user}` | 200, 401 |
-| GET | `/?q=` | Lista/pesquisa por username, tag ou descrição | 200 |
-| GET | `/:id` | Perfil público | 200, 404 |
-| PUT | `/:id` | Atualiza descrição e interesses (só o próprio) | 200, 403, 404 |
-| POST | `/:id/follow` | Seguir | `{ok:true}`, 400, 404 |
-| POST | `/:id/unfollow` | Deixar de seguir | `{ok:true}`, 404 |
-| GET | `/:id/followers` | Ids dos seguidores | 200 |
-| GET | `/:id/following` | Ids de quem segue | 200 |
+### 3.1 Orquestração com Docker Compose
 
-### 3.4 Serviço `trails` (8082)
+| Serviço | Build | Porta | Variáveis de ambiente | Volume | Depende de |
+|---|---|---|---|---|---|
+| `gateway` | `./services/gateway` | 8080:8080 | `USERS_URL`, `TRAILS_URL`, `POSTS_URL`, `CHAT_URL`, `NOTIFICATIONS_URL`, `STATS_URL` | — | os seis serviços |
+| `users` | `./services/users` | 8081:8081 | — | `users_data:/data` | — |
+| `trails` | `./services/trails` | 8082:8082 | `USERS_URL`, `NOTIFICATIONS_URL`, `STATS_URL`, `INTERNAL_TOKEN` | `trails_data:/data` | — |
+| `posts` | `./services/posts` | 8083:8083 | `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL`, `STATS_URL`, `INTERNAL_TOKEN` | `posts_data:/data` | — |
+| `chat` | `./services/chat` | 8084:8084 | `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL` | `chat_data:/data` | — |
+| `notifications` | `./services/notifications` | 8085:8085 | — | `notifications_data:/data` | — |
+| `stats` | `./services/stats` | 8086:8086 | — | `stats_data:/data` | — |
 
-**Modelo:** `Trail { id, creatorId, name, area, category, difficulty, description,
-waypoints[], distanceKm, elevationGainM, permission, createdAt, stats{views, likes, avgRating,
-ratingCount}, joiners[], coverUrl }` e `Waypoint { index, lat, lng, label }`.
-`category ∈ {hiking, trail-running, cycling, mountaineering, family}`,
-`difficulty ∈ {easy, moderate, hard}`, `permission ∈ {open, friends, broadcast}`.
+Todos os contentores usam `restart: unless-stopped` e partilham a rede predefinida criada pelo
+Compose, onde se resolvem pelo nome do serviço (`http://users:8081`, …). Cada `Dockerfile` parte
+de `node:20-alpine`, instala dependências, copia `tsconfig.json` e `src/` e arranca com
+`npm start` (`tsx src/index.ts`). Fora do Docker, os endereços predefinidos apontam para
+`localhost:8081`–`8086`.
 
-**Lógica:** a distância é calculada no servidor pela fórmula de Haversine sobre os pontos. A
-pesquisa “perto de mim” filtra pela distância do primeiro ponto às coordenadas recebidas (raio
-por omissão de 25 km). Abrir um trilho incrementa as visualizações e envia um evento `view` ao
-`stats`. Criar um trilho envia um evento `publish` e notifica os seguidores do autor
-(`new_trail`); entrar num trilho notifica o criador (`join`).
+**Verificação de saúde.** O gateway expõe `GET /health`, que responde
+`{"status":"ok","services":[…]}`; a aplicação tem o contrato correspondente (`HealthResponse`). O
+`docker-compose.yml` não declara `healthcheck` e `depends_on` apenas ordena o arranque.
 
-| Método | Caminho | Descrição | Respostas |
-|---|---|---|---|
-| GET | `/?q&category&area&sort&lat&lng&radius` | Pesquisa, filtros e ordenação (`date`, `rating`, `views`, `likes`) | 200 |
-| GET | `/area/:name` | Trilhos de uma zona | 200 |
-| GET | `/lookup/:id` | Resumo sem efeitos laterais (`creatorId`, `permission`, `joiners`), usado por `posts` e `chat` | 200, 404 |
-| GET | `/:id` | Detalhe (conta uma visualização) | 200, 404 |
-| POST | `/` | Cria trilho (nome, zona, categoria e ≥ 2 pontos obrigatórios) | 201, 400, 401 |
-| PUT | `/:id` | Edita nome, descrição, pontos, permissão e capa (só o criador) | 200, 403, 404 |
-| PATCH | `/:id/stats` | Interno: atualiza média, nº de avaliações e gostos; exige `x-traillink-internal` | 200, 403, 404 |
-| POST | `/:id/join` | Junta o utilizador ao trilho | 200, 404 |
+### 3.2 Convenções comuns aos serviços
 
-### 3.5 Serviço `posts` (8083)
+- Express 4 com `cors()` e `express.json()` (limite de 10 MB em `trails` e `posts`, por causa das
+  imagens em *data URL*).
+- **Autenticação:** o token é `base64url(JSON.stringify({ id, username }))`. A função `uid(req)`
+  de cada serviço lê o cabeçalho `Authorization: Bearer …` e devolve o `id` ou `null`.
+- **Erros:** corpo `{"error": "<mensagem>"}` com o código HTTP adequado.
+- **Identificadores:** prefixo por tipo seguido de 6 carateres aleatórios — `u_` (utilizadores),
+  `t_` (trilhos), `x_` (momentos, comentários, avaliações, listas, conversas e mensagens), `n_`
+  (notificações).
+- **Chamadas internas:** `fetch` com *timeout* de 2 s e `try/catch` sem propagação.
 
-**Modelo:**
+### 3.3 `gateway` (porta 8080)
 
-- `Post { id, trailId, authorId, type (story|photo|note), imageUrl, caption, createdAt,
-  stats{views, likes}, visibility (public|followers|group) }`
-- `Comment { id, postId, authorId, body, createdAt }`
-- `Rating { id, targetType (trail|post), targetId, userId, stars (0–5), liked, review,
-  improvement, createdAt }` — uma avaliação por utilizador e conteúdo; voltar a avaliar
-  atualiza a anterior.
-- `FavouriteList { id, ownerId, name, trailIds[] }`
+**Responsabilidade.** Ponto de entrada único; isola o cliente da topologia interna.
 
-**Lógica:** a visibilidade é validada no servidor (`canView`): público para todos; `followers`
-exige que o leitor siga o autor (consulta a `users`); `group` exige que o leitor tenha entrado
-no trilho (consulta a `trails/lookup`). Publicar com visibilidade `group` exige ser membro do
-trilho. As avaliações de trilhos são agregadas e enviadas a `trails` por `PATCH /:id/stats`.
-Comentários, avaliações, publicações e partilhas geram notificações e eventos de estatística.
-Os textos de review e “o que pode melhorar” são limitados a 1200 caracteres.
+**Desenho.** Uma tabela `routes` associa cada prefixo à URL do serviço e cria um
+`createProxyMiddleware` (`http-proxy-middleware` 2) com `changeOrigin` e `pathRewrite`. Não tem
+modelo de dados.
 
-| Método | Caminho | Descrição | Respostas |
-|---|---|---|---|
-| GET | `/?trailId&type&sort` | Momentos visíveis para quem pede; `sort` = `date`, `likes`, `views` | 200 |
-| POST | `/` | Publica momento (`trailId`, `type`, `imageUrl`, `caption`, `visibility`) | 201, 400, 401, 403 |
-| GET | `/:id/comments` | Comentários de um momento | 200, 403, 404 |
-| POST | `/:id/comments` | Comenta | 201, 400, 401, 403, 404 |
-| POST | `/rate` | Avalia trilho ou momento (`stars`, `liked`, `review`, `improvement`) | 200, 400, 401, 404 |
-| POST | `/:id/rate` | Avalia um momento (atalho) | 200, 401, 404 |
-| GET | `/rate?targetType&targetId` | Agregado `{avg, count, likes}` | 200, 400 |
-| GET | `/rate/me?targetType&targetId` | Avaliação do próprio utilizador | 200, 400, 401 |
-| GET | `/reviews?targetType&targetId` | Agregado e lista de reviews | 200, 400 |
-| POST | `/share` | Partilha trilho ou momento com `toUserId` | 200, 400, 401, 404 |
-| POST | `/:id/share` | Partilha um momento (atalho) | 200, 400, 401, 404 |
-| GET | `/lists?ownerId` | Listas de favoritos | 200 |
-| POST | `/lists` | Cria lista com nome | 201, 400, 401 |
-| POST | `/lists/:id/add` | Adiciona trilho à lista (só o dono) | 200, 403, 404 |
+| Método | Caminho | Resposta |
+|---|---|---|
+| `*` | `/api/<serviço>/…` | Resposta do serviço; `503 {"error":"service_unavailable","service":"<serviço>"}` se este falhar. |
+| `GET` | `/health` | `200 {"status":"ok","services":["/api/users", …]}` |
+| `GET` | `/` | `200 {"name":"TrailLink Gateway","docs":…}` |
 
-### 3.6 Serviço `chat` (8084)
+### 3.4 `users` (porta 8081)
 
-**Modelo:** `Conversation { id, trailId, creatorId, permission (open|friends|broadcast),
-members[], messages[] }`, `Member { id, tag, role (creator|member) }` e
-`Message { id, authorId, authorTag, body, createdAt }`.
+**Responsabilidade.** Contas, autenticação, perfis e grafo de seguidores.
 
-**Lógica:** existe uma conversa por trilho, criada na primeira abertura. Só quem entrou no
-trilho a pode abrir (consulta a `trails/lookup`). Só membros enviam mensagens; em `broadcast` só
-o criador publica. Adicionar/remover membros e mudar a permissão são ações exclusivas do
-criador. Cada mensagem notifica os outros membros.
+**Modelo de dados** (`{ users: User[] }`; 4 utilizadores semente):
 
-| Método | Caminho | Descrição | Respostas |
-|---|---|---|---|
-| GET | `/` | Conversas de que o utilizador é membro | 200, 401 |
-| GET | `/trail/:trailId` | Obtém ou cria a conversa do trilho | 200, 401, 403 |
-| POST | `/:id/join` | Entra na conversa | 200, 404 |
-| GET | `/:id/messages` | Mensagens | 200, 404 |
-| POST | `/:id/messages` | Envia mensagem | 201, 400, 403, 404 |
-| POST | `/:id/members` | Adiciona membro por `@tag` (criador) | 200, 400, 403, 404 |
-| DELETE | `/:id/members/:memberId` | Remove membro (criador) | 200, 403, 404 |
-| PUT | `/:id/permission` | Altera a permissão (criador) | 200, 403, 404 |
-
-### 3.7 Serviço `notifications` (8085)
-
-**Modelo:** `Notification { id, userId, type, title, body, read, createdAt }`, com
-`type ∈ {new_trail, new_post, join, message, share, rating, comment}`.
-
-| Método | Caminho | Descrição | Respostas |
-|---|---|---|---|
-| GET | `/` | Notificações do utilizador, mais recentes primeiro | 200, 401 |
-| POST | `/` | Cria notificação (usado pelos outros serviços) | 201, 400 |
-| POST | `/:id/read` | Marca como lida (só o destinatário) | 200, 401, 403, 404 |
-
-### 3.8 Serviço `stats` (8086)
-
-**Modelo:** `UserStats { userId, publishedCount, totalViews, totalComments, totalLikes,
-avgRating, ratingHistogram{"1".."5"}, activityByMonth{"AAAA-MM"} }`.
-
-**Lógica:** recebe eventos dos outros serviços e mantém o histórico agregado de cada autor. A
-média é recalculada a partir do histograma. Um utilizador sem eventos recebe estatísticas a
-zero.
-
-| Método | Caminho | Descrição | Respostas |
-|---|---|---|---|
-| GET | `/users/:id` | Estatísticas do utilizador | 200 |
-| POST | `/events` | Regista evento `publish`, `view`, `comment`, `like`, `share` ou `rating` (com `stars`) | 200, 400 |
-
----
-
-## 4. Arquitetura e desenho dos módulos da aplicação móvel
-
-### 4.1 Tecnologias
-
-Kotlin 2.5.0, Jetpack Compose (BOM 2026.12.00) com Material 3, Navigation Compose, Lifecycle
-ViewModel/StateFlow, Room 2.8.5 (KSP 2.3.15), DataStore Preferences, WorkManager 2.12.0,
-Retrofit 3.0.0, OkHttp 5.5.1, kotlinx.serialization 1.13.0, Coil e osmdroid 6.1.20. AGP 9.4.1 (Gradle 9.9.4),
-`compileSdk` 37.2, `targetSdk` 37, `minSdk` 26, Java 11. As versões estão centralizadas em
-`gradle/libs.versions.toml`.
-
-### 4.2 Camadas e MVVM
-
-<!-- svg:camadas -->
-```
-UI (Compose)  →  ViewModel (StateFlow<UiState>)  →  TrailLinkRepository
-                                                     ├── Retrofit (gateway)
-                                                     ├── Room (CacheStore + outbox)
-                                                     ├── DataStore (AppPreferences)
-                                                     └── hardware (LocationTracker, ImageStore)
+```ts
+interface User {
+  id: string; username: string; tag: string;          // "@" + username
+  email: string; password?: string; description: string;
+  avatarUrl?: string; interests: string[];
+  followers: string[]; following: string[];           // ids de utilizadores
+  createdAt: string;                                  // ISO 8601
+}
 ```
 
-- **View:** os ecrãs Compose apenas desenham o estado e enviam eventos ao ViewModel.
-- **ViewModel:** cada funcionalidade tem o seu ViewModel, que expõe um `UiState` imutável por
-  `StateFlow` (por exemplo `ExploreUiState`, `FeedUiState`, `ProfileUiState`). Regras de
-  apresentação, como o ranking “Para ti”, estão no próprio `UiState` e têm testes.
-- **Model/Repository:** `TrailLinkRepository` é o único ponto de acesso a dados. Devolve
-  `LoadResult` (`Success(data, fromCache)` / `Error`) nas leituras e `ActionResult`
-  (`Ok` / `Error`) nas escritas, para todos os ecrãs tratarem falhas da mesma forma.
-- **Domínio (`domain/`):** código Kotlin puro e testável — `Models.kt` (modelos partilhados
-  com a API), `GeoUtils` (Haversine), `TrailQueryEngine` (pesquisa e ordenação local),
-  `Visibility` (regras de visibilidade) e `RouteFilter` (filtro dos pontos GPS).
-- **Injeção de dependências manual:** `AppContainer` é criado uma vez em
-  `TrailLinkApplication` e constrói base de dados, preferências, `ApiClient`,
-  `NetworkMonitor`, repositório, `OutboxProcessor`, `LocationTracker`, `ImageStore`,
-  `RouteRecordingController` e `TrailNotifier`.
+As respostas usam `publicUser`, que remove `password` e `email`.
 
-### 4.3 Módulos funcionais
+| Método | Caminho | Entrada | Resposta | Erros |
+|---|---|---|---|---|
+| `POST` | `/register` | `{username, email, password, description?}` | `201 {token, user}` | `400` campos em falta; `409` username já existe |
+| `POST` | `/login` | `{username, password}` | `200 {token, user}` | `401` credenciais inválidas |
+| `GET` | `/` | `?q=` (username, tag ou descrição) | `200 User[]` | — |
+| `GET` | `/:id` | — | `200 User` | `404` |
+| `PUT` | `/:id` | token; `{description?, interests?}` | `200 User` | `404`; `403` se não for o próprio |
+| `POST` | `/:id/follow` | token | `200 {ok: true}` | `404` sem token ou alvo inexistente; `400` seguir-se a si próprio |
+| `POST` | `/:id/unfollow` | token | `200 {ok: true}` | `404` |
+| `GET` | `/:id/followers` | — | `200 string[]` (vazio se não existir) | — |
+| `GET` | `/:id/following` | — | `200 string[]` | — |
 
-| Módulo (`ui/…`) | ViewModel | Responsabilidade | Serviços usados |
+**Falhas.** Não depende de outros serviços. Se estiver em baixo, o gateway devolve `503`; a
+aplicação mostra a lista de utilizadores guardada e, sem rede, permite o login local das contas
+de demonstração (secção 5.4).
+
+### 3.5 `trails` (porta 8082)
+
+**Responsabilidade.** Trilhos, pesquisa, “perto de mim”, adesão a trilhos e contagem de
+visualizações.
+
+**Modelo de dados** (`{ trails: Trail[] }`; 6 trilhos semente):
+
+```ts
+interface Waypoint { index: number; lat: number; lng: number; label: string }
+interface Trail {
+  id: string; creatorId: string; name: string; area: string;
+  category: string;    // hiking | trail-running | cycling | mountaineering | family
+  difficulty: string;  // easy | moderate | hard
+  description: string; waypoints: Waypoint[];
+  distanceKm: number;  // calculada no servidor (Haversine, 1 casa decimal)
+  elevationGainM: number;
+  permission: string;  // open | friends | broadcast (grupo do trilho)
+  createdAt: string;
+  stats: { views: number; likes: number; avgRating: number; ratingCount: number };
+  joiners: string[];   // ids de quem se juntou (inclui o criador)
+  coverUrl: string;    // URL ou data URL JPEG
+}
+```
+
+| Método | Caminho | Entrada | Resposta | Erros |
+|---|---|---|---|---|
+| `GET` | `/` | `?q=&category=&area=&sort=date\|rating\|views\|likes&lat=&lng=&radius=` (raio predefinido 25 km, medido ao primeiro ponto) | `200 Trail[]` | — |
+| `GET` | `/area/:name` | — | `200 Trail[]` | — |
+| `GET` | `/lookup/:id` | — (uso interno) | `200 {id, name, creatorId, permission, joiners}` | `404` |
+| `GET` | `/:id` | — | `200 Trail`; incrementa `views` e envia evento `view` | `404` |
+| `POST` | `/` | token; `{name, area, category, waypoints (≥ 2), difficulty?, description?, permission?, elevationGainM?, coverUrl?}` | `201 Trail` | `401`; `400` campos em falta ou menos de 2 pontos |
+| `PUT` | `/:id` | token do criador; `{name?, description?, waypoints?, permission?, coverUrl?}` | `200 Trail` (recalcula a distância) | `404`; `403` |
+| `PATCH` | `/:id/stats` | cabeçalho `x-traillink-internal`; `{avgRating?, ratingCount?, likes?}` | `200 Trail` | `403` sem token interno; `404` |
+| `POST` | `/:id/join` | token | `200 Trail` (acrescenta a `joiners`) | `404` sem token ou trilho inexistente |
+
+**Valores predefinidos na criação:** `difficulty = moderate`, `permission = open`,
+`joiners = [criador]`, estatísticas a zero.
+
+**Falhas.** A criação envia `publish` ao `stats` e `new_trail` aos seguidores, e a adesão envia
+`join` ao criador, sempre depois de gravar e sem bloquear a resposta (`void …`).
+
+### 3.6 `posts` (porta 8083)
+
+**Responsabilidade.** Momentos, comentários, avaliações de trilhos e momentos, opiniões, listas
+de favoritos e partilha. Concentra as interações porque todas partilham o mesmo modelo de
+avaliação e notificação.
+
+**Modelo de dados** (`{ posts, comments, ratings, lists }`; 5 momentos, 4 comentários,
+6 avaliações e 3 listas semente):
+
+```ts
+type Visibility = 'public' | 'followers' | 'group';
+interface Post {
+  id: string; trailId: string; authorId: string;
+  type: string;            // story | photo | note
+  imageUrl: string; caption: string; createdAt: string;
+  stats: { views: number; likes: number }; visibility: Visibility;
+}
+interface Comment { id: string; postId: string; authorId: string; body: string; createdAt: string }
+interface Rating {
+  id: string; targetType: string;   // trail | post
+  targetId: string; userId: string;
+  stars: number;                    // 0..5 (0 = só gosto)
+  liked: boolean; review: string; improvement: string; createdAt: string;
+}
+interface FavouriteList { id: string; ownerId: string; name: string; trailIds: string[] }
+```
+
+Existe no máximo uma avaliação por utilizador e alvo; uma nova avaliação substitui a anterior. O
+agregado é `{avg, count, likes}`: média com 1 casa decimal das avaliações com estrelas > 0, número
+dessas avaliações e número de gostos.
+
+| Método | Caminho | Entrada | Resposta | Erros |
+|---|---|---|---|---|
+| `GET` | `/` | token opcional; `?trailId=&type=&sort=date\|likes\|views` | `200 Post[]` filtrados por `canView` | — |
+| `POST` | `/` | token; `{trailId, type, imageUrl?, caption?, visibility?}` | `201 Post` | `401`; `400`; `403` visibilidade `group` sem ter aderido |
+| `GET` | `/:id/comments` | token opcional | `200 Comment[]` | `404`; `403` se não puder ver o momento |
+| `POST` | `/:id/comments` | token; `{body}` | `201 Comment` | `401`; `400`; `404`; `403` |
+| `POST` | `/rate` | token; `{targetType, targetId, stars, liked, review?, improvement?}` | `200 {rating, aggregate}` | `401`; `400` alvo inválido; `404` momento inexistente |
+| `POST` | `/:id/rate` | token; `{stars, liked, review, improvement}` | `200 {rating, aggregate}` | `401`; `404` |
+| `GET` | `/rate/me` | token; `?targetType=&targetId=` | `200 {rating \| null}` | `401`; `400` |
+| `GET` | `/reviews` | `?targetType=&targetId=` | `200 {avg, count, likes, reviews[]}` (mais recentes primeiro) | `400` |
+| `GET` | `/rate` | `?targetType=&targetId=` | `200 {avg, count, likes}` | `400` |
+| `POST` | `/share` | token; `{targetType, targetId, toUserId}` | `200 {ok, from, to, targetType, targetId}` | `401`; `400`; `404` momento inexistente |
+| `POST` | `/:id/share` | token; `{toUserId}` | igual a `/share` | `401`; `400`; `404` |
+| `GET` | `/lists` | `?ownerId=` | `200 FavouriteList[]` | — |
+| `POST` | `/lists` | token; `{name, trailIds?}` | `201 FavouriteList` | `401`; `400` |
+| `POST` | `/lists/:id/add` | token do dono; `{trailId}` | `200 FavouriteList` | `404`; `403` |
+
+As estrelas são limitadas a 0–5 e os textos a 1200 carateres. Ao avaliar um trilho, o serviço
+chama `PATCH /trails/:id/stats`; ao avaliar um momento, atualiza `post.stats.likes`. O dono do
+conteúdo recebe a notificação `rating` e o evento `rating` com as estrelas.
+
+**Falhas.** `canView` consulta `users` e `trails` com cache de 30 s; se não responderem, momentos
+`followers` e `group` ficam ocultos. A verificação de grupo na criação só rejeita quando consegue
+confirmar que o autor não aderiu ao trilho.
+
+### 3.7 `chat` (porta 8084)
+
+**Responsabilidade.** Uma conversa por trilho, membros, mensagens e permissões.
+
+**Modelo de dados** (`{ conversations: Conversation[] }`; 3 conversas semente):
+
+```ts
+interface Member { id: string; tag: string; role: 'creator' | 'member' }
+interface Message { id: string; authorId: string; authorTag: string; body: string; createdAt: string }
+interface Conversation {
+  id: string; trailId: string; creatorId: string;
+  permission: 'open' | 'friends' | 'broadcast';
+  members: Member[]; messages: Message[];
+}
+```
+
+| Método | Caminho | Entrada | Resposta | Erros |
+|---|---|---|---|---|
+| `GET` | `/` | token | `200 Conversation[]` de que é membro | `401` |
+| `GET` | `/trail/:trailId` | token | `200 Conversation`; cria-a (permissão `open`) se não existir e acrescenta o utilizador como membro | `401`; `403` se não aderiu ao trilho |
+| `POST` | `/:id/join` | token; `{tag}` | `200 Conversation` | `404` sem token ou conversa inexistente |
+| `GET` | `/:id/messages` | — | `200 Message[]` | `404` |
+| `POST` | `/:id/messages` | token de membro; `{body}` | `201 Message` | `404`; `403` não é membro; `403` modo anúncios; `400` |
+| `POST` | `/:id/members` | token do criador; `{tag, userId?}` | `200 Conversation` | `404`; `403`; `400` |
+| `DELETE` | `/:id/members/:memberId` | token do criador | `200 Conversation` | `404`; `403` |
+| `PUT` | `/:id/permission` | token do criador; `{permission}` | `200 Conversation` (valores inválidos são ignorados) | `404`; `403` |
+
+Cada mensagem gera a notificação `message` para os restantes membros, com o nome do trilho e os
+primeiros 80 carateres.
+
+**Falhas.** Se `trails` não responder, `GET /trail/:trailId` não consegue confirmar a adesão e
+abre a conversa; se a conversa ainda não existir, o utilizador fica como criador.
+
+### 3.8 `notifications` (porta 8085)
+
+**Responsabilidade.** Feed de notificações por utilizador, alimentado pelos outros serviços.
+
+```ts
+interface Notification {
+  id: string; userId: string;
+  type: string;  // new_trail | new_post | join | message | share | rating | comment
+  title: string; body: string; read: boolean; createdAt: string;
+}
+```
+
+| Método | Caminho | Entrada | Resposta | Erros |
+|---|---|---|---|---|
+| `GET` | `/` | token | `200 Notification[]` do utilizador, mais recentes primeiro | `401` |
+| `POST` | `/` | `{userId, type, title, body?}` (chamado pelos serviços) | `201 Notification` | `400` |
+| `POST` | `/:id/read` | token do destinatário | `200 Notification` | `401`; `404`; `403` |
+
+**Falhas.** Serviço folha: não chama outros serviços. Os emissores toleram a sua ausência.
+
+### 3.9 `stats` (porta 8086)
+
+**Responsabilidade.** Agregados por utilizador para o painel do perfil, alimentados por eventos.
+
+```ts
+interface UserStats {
+  userId: string; publishedCount: number; totalViews: number;
+  totalComments: number; totalLikes: number; avgRating: number;
+  ratingHistogram: Record<string, number>;  // "1".."5" -> contagem
+  activityByMonth: Record<string, number>;  // "AAAA-MM" -> contagem
+}
+```
+
+| Método | Caminho | Entrada | Resposta | Erros |
+|---|---|---|---|---|
+| `GET` | `/users/:id` | — | `200 UserStats` (vazio se não existir) | — |
+| `POST` | `/events` | `{userId, type, stars?}` | `200 UserStats` | `400` |
+
+Efeito de cada evento: `publish` → `publishedCount + 1`; `view` → `totalViews + 1`; `comment` →
+`totalComments + 1`; `like` → `totalLikes + 1`; `rating` com 1–5 estrelas → histograma e
+recálculo da média; todos os eventos incrementam `activityByMonth` do mês corrente.
+
+### 3.10 Autenticação, visibilidade e permissões
+
+**Sessão.** O login e o registo devolvem `{token, user}`. A aplicação guarda ambos no DataStore e
+envia o token em todos os pedidos. Os serviços confiam no `id` do token para identificar o autor
+das escritas.
+
+**Visibilidade dos momentos** — aplicada no servidor (`canView`) e repetida no cliente
+(`Post.isVisibleTo`, em `domain/Visibility.kt`):
+
+| Visibilidade | Visitante | Autor | Outros utilizadores |
 |---|---|---|---|
-| `auth` | `AuthViewModel` | Login, registo, modo visitante, contas de demonstração | users |
-| `explore` | `ExploreViewModel` | Pesquisa, filtros, ordenação, perto de mim, “Para ti”, pessoas | trails, users |
-| `traildetail` | `TrailDetailViewModel` | Mapa e dados do trilho, entrar, avaliar, reviews, momentos do trilho | trails, posts, users |
-| `createtrail` | `CreateTrailViewModel` | Formulário, percurso no mapa, gravação GPS, capa | trails, chat |
-| `feed` | `FeedViewModel` | Feed de momentos (Para ti / Seguindo / Tudo), filtro por tipo, gostos | posts, trails, users |
-| `createpost` | `CreatePostViewModel` | Publicar momento com câmara/galeria e visibilidade | posts, trails |
-| `postdetail` | `PostDetailViewModel` | Detalhe, comentários e avaliação de um momento | posts, users |
-| `groups` | `GroupsViewModel` | Lista de conversas dos trilhos | chat, trails |
-| `chat` | `ChatViewModel` | Mensagens, membros e permissões do grupo | chat, trails, users |
-| `profile` | `ProfileViewModel` | Perfil, seguir, edição, painel de estatísticas | users, trails, posts, stats |
-| `favourites` | `FavouritesViewModel` | Conteúdo de uma lista de favoritos | posts, trails |
-| `components` | `SaveToListViewModel`, `ShareViewModel` | Guardar em lista e partilhar com utilizadores | posts, users |
-| `notifications` | `NotificationsViewModel` | Lista de notificações e marcar como lida | notifications |
-| `settings` | `SettingsViewModel` | Servidor, notificações, cache, sincronização, sessão | — |
+| `public` (Pública) | vê | vê | veem |
+| `followers` (Seguidores) | não vê | vê | só quem segue o autor |
+| `group` (Só o grupo) | não vê | vê | só quem aderiu ao trilho; criar exige ter aderido |
 
-São 15 ViewModels no total; cada módulo segue o mesmo padrão MVVM e só comunica com os
-restantes através do repositório e da navegação.
+**Permissões do grupo de conversa:**
 
-### 4.4 Fluxo de dados
-
-1. O ecrã chama, por exemplo, `viewModel.load()`.
-2. O ViewModel lança uma corrotina em `viewModelScope` e chama o repositório.
-3. O repositório verifica `NetworkMonitor.isOnline`: com rede chama o gateway e grava a resposta
-   em Room; sem rede, ou em caso de erro, lê de Room e marca `fromCache = true`.
-4. O ViewModel atualiza o `UiState`; o Compose redesenha o ecrã.
-
-### 4.5 Sincronização em segundo plano e rede
-
-- **`NetworkMonitor`:** usa `ConnectivityManager.registerDefaultNetworkCallback` e expõe
-  `isOnline` (`StateFlow<Boolean>`) e `reconnections`, que emite quando a rede volta.
-- **`OutboxSyncWorker`:** trabalho único `traillink_outbox_sync` (WorkManager), com restrição de
-  rede ligada, política `KEEP` e backoff exponencial de 30 s. É agendado sempre que uma operação
-  entra na fila, a cada reconexão e no arranque se a fila não estiver vazia. Funciona mesmo que
-  a aplicação tenha sido fechada.
-- **`NotificationSyncWorker`:** trabalho periódico de 15 min (`traillink_notification_sync`),
-  com rede. Primeiro envia a fila pendente, depois procura notificações não vistas e mostra até 5
-  como notificações Android (canal `traillink_activity`). Na aplicação, o contador de não lidas
-  é atualizado ao navegar e a cada 60 s.
-
----
-
-## 5. Modelo de dados
-
-### 5.1 Dados no servidor
-
-Cada serviço é dono das suas entidades (secção 3). As ligações entre serviços são feitas por
-identificadores, nunca por acesso direto aos dados de outro serviço.
-
-<!-- svg:dados -->
-```
-users.User ─1───N─ trails.Trail (creatorId)      trails.Trail ─1───N─ posts.Post (trailId)
-users.User ─N───N─ users.User (followers/following)
-trails.Trail ─N───N─ users.User (joiners)        posts.Post ─1───N─ posts.Comment
-posts.Rating → Trail | Post (targetType/targetId)  posts.FavouriteList → Trail (trailIds)
-trails.Trail ─1───1─ chat.Conversation (trailId) chat.Conversation ─1───N─ Message / Member
-users.User ─1───N─ notifications.Notification     users.User ─1───1─ stats.UserStats
-```
-
-### 5.2 Persistência local (Room)
-
-A base de dados `traillink_cache.db` (`TrailLinkDatabase`, versão 2, esquema exportado para
-`app/schemas/`) é a cópia local que os ecrãs usam. Cada tabela guarda as colunas usadas em
-consultas e índices e o objeto de domínio serializado em `payload` (JSON), para que um campo
-novo da API não obrigue a migração.
-
-| Tabela | Chave | Colunas principais | Uso |
+| Permissão | Etiqueta na app | Quem publica mensagens | Gestão |
 |---|---|---|---|
-| `users` | `id` | `username`, `payload`, `updatedAt` | Perfis e login offline |
-| `trails` | `id` | `creatorId` (índice), `createdAt`, `payload`, `pending` | Trilhos |
-| `posts` | `id` | `trailId`, `authorId` (índices), `createdAt`, `payload`, `pending` | Momentos |
-| `comments` | `id` | `postId` (índice), `createdAt`, `payload`, `pending` | Comentários |
-| `conversations` | `id` | `trailId` (índice), `payload`, `updatedAt` | Grupos |
-| `messages` | `id` | `conversationId` (índice), `createdAt`, `payload`, `pending` | Mensagens |
-| `notifications` | `id` | `userId` (índice), `createdAt`, `read`, `payload` | Notificações |
-| `cache_entries` | `key` | `type`, `payload`, `updatedAt` | Agregados: reviews, avaliação própria, favoritos, estatísticas |
-| `pending_operations` | `id` (auto) | `type`, `payload`, `localId`, `createdAt`, `attempts`, `lastError` | Fila de escritas (outbox) |
-| `id_mappings` | `localId` | `serverId` | Id local → id do servidor |
+| `open` | Aberto | qualquer membro | só o criador adiciona/remove membros e muda a permissão |
+| `friends` | Amigos | qualquer membro (descrita na app como “pensado para círculos de amigos”) | idem |
+| `broadcast` | Anúncios | só o membro com `role = creator` | idem |
 
-O acesso é feito por 8 DAOs (`CacheDao`, `UserDao`, `TrailDao`, `PostDao`, `CommentDao`,
-`ConversationDao`, `NotificationDao`, `OutboxDao`), encapsulados pelo `CacheStore`. Uma
-atualização vinda do servidor só substitui linhas sincronizadas: as linhas `pending` ou com id
-local nunca se perdem num refresh.
+Abrir o grupo de um trilho exige ter aderido ao trilho; aderir ao trilho na aplicação também
+junta o utilizador à conversa (`joinTrailRemote`). No cliente, `ChatUiState.canPost` aplica a
+mesma regra para esconder a caixa de escrita.
 
-As preferências (token, utilizador da sessão, endereço do servidor, notificações ativas e
-notificações já vistas) ficam em DataStore (`traillink_prefs`).
+**Outras regras de dono:** só o próprio edita o perfil; só o criador edita um trilho; só o dono
+acrescenta trilhos a uma lista; só o destinatário marca uma notificação como lida; o `PATCH` de
+estatísticas de trilhos exige o cabeçalho interno `x-traillink-internal`.
 
-### 5.3 Fila de operações (outbox) e remapeamento de ids
+## 4. Arquitetura da aplicação Android
 
-<!-- svg:outbox -->
-```
-Ação no ecrã → Repository.offlineCapable ─(online)→ API ─ok→ Room
-                        │(offline / erro temporário)
-                        ▼
-          aplica em Room (pending) + pending_operations (FIFO)
-                        │  rede volta: OutboxSyncWorker / NetworkMonitor / arranque
-                        ▼
-          OutboxProcessor.flush → API → id_mappings + IdRemapper → Room atualizado
-```
+### 4.1 Stack tecnológica
 
-- `OutboxOperation` é uma hierarquia selada serializável com 10 operações: `create_trail`,
-  `join_trail`, `create_post`, `add_comment`, `send_message`, `rate`, `follow`,
-  `mark_notification_read`, `create_list` e `add_to_list`.
-- Objetos criados offline recebem um id temporário (`local_trail_…`, `local_post_…`, …). Quando
-  o servidor confirma a criação, o `OutboxProcessor` guarda o par em `id_mappings`, reescreve as
-  linhas locais e as operações seguintes da fila com o `IdRemapper`, que substitui apenas
-  valores JSON completos (`"local_trail_1"`). Assim é possível criar um trilho e publicar um
-  momento nesse trilho sem rede, e ambos chegam ao servidor pela ordem certa.
-- O envio pára no primeiro erro temporário (a ordem é mantida). Uma operação rejeitada de forma
-  definitiva (4xx) é removida e a alteração otimista é descartada.
-- Um trilho criado offline ganha logo um grupo local com o criador como membro; ao sincronizar,
-  esse grupo é substituído pelo do servidor. Entrar num trilho offline acrescenta o utilizador à
-  conversa guardada. Listas de favoritos, follows e notificações lidas que ainda estão na fila
-  voltam a ser aplicadas depois de um refresh, para o refresh não desfazer o que ainda não foi
-  enviado.
-- Em **Definições** aparece o número de alterações pendentes e o botão “Sincronizar agora”.
-  Limpar a cache mantém as alterações ainda não enviadas.
+Versões lidas de `gradle/libs.versions.toml`, `app/build.gradle.kts` e
+`gradle/wrapper/gradle-wrapper.properties`:
 
----
-
-## 6. Interface de utilizador, sensores e permissões
-
-### 6.1 Navegação
-
-`TrailLinkApp` define um `NavHost` com uma barra inferior de 5 separadores — **Explorar**,
-**Momentos**, **Criar**, **Grupos** e **Perfil** — e ecrãs de detalhe que escondem a barra:
-
-| Rota | Ecrã |
+| Componente | Versão / valor |
 |---|---|
-| `explore`, `feed`, `create`, `groups`, `profile` | Separadores principais |
-| `auth` | Login, registo e “Continuar como visitante” |
-| `create-trail` | Criação de trilho com mapa e gravação GPS |
-| `create-post?trailId={trailId}` | Publicação de momento |
-| `trail/{trailId}` | Detalhe do trilho |
-| `post/{postId}` | Detalhe do momento e comentários |
-| `chat/{trailId}` | Conversa do grupo |
-| `person/{userId}` | Perfil de outra pessoa |
-| `favourites/{ownerId}/{listId}` | Lista de favoritos |
-| `notifications`, `settings` | Notificações e definições |
+| Gradle / Android Gradle Plugin | 9.9.4 / 9.4.1 |
+| Kotlin / KSP | 2.5.0 / 2.3.15 |
+| `compileSdk` / `targetSdk` / `minSdk` | 37 (minor 2) / 37 / 26 |
+| Compatibilidade Java | 11 (`sourceCompatibility`, `jvmTarget`) |
+| Jetpack Compose BOM | 2026.12.00 (UI, Foundation, Material 3, ícones estendidos) |
+| Activity Compose / Lifecycle / Navigation Compose | 1.13.0 / 2.11.1 / 2.10.2 |
+| Room / DataStore Preferences / WorkManager | 2.8.5 / 1.3.0 / 2.12.0 |
+| kotlinx.serialization JSON / Coroutines | 1.13.0 / 1.11.0 |
+| Retrofit / OkHttp (+ logging) | 3.0.0 / 5.5.1 |
+| Coil Compose / osmdroid / ExifInterface / Core KTX | 2.7.0 / 6.1.20 / 1.4.2 / 1.19.1 |
+| Testes | JUnit 4.13.2, Robolectric 4.18.1, AndroidX Test Core 1.7.0, Room Testing, Coroutines Test |
 
-Tocar numa notificação Android abre o ecrã de notificações; tocar na notificação de gravação
-volta ao ecrã de criação de trilho.
+Identificadores: `pt.traillink.app` (release) e `pt.traillink.app.debug` (debug), versão
+`2.0.0`. O `BuildConfig.DEFAULT_API_BASE` é `http://10.0.2.2:8080/`. O esquema Room é exportado
+para `app/schemas/`. As saídas de compilação ficam fora da pasta do projeto
+(`~/Library/Caches/TrailLinkBuild` no macOS, `~/.cache/traillink-build` em Linux, ou
+`-Ptraillink.buildDir=…`) para evitar cópias de conflito criadas pelo iCloud.
 
-### 6.2 Visitante e utilizador registado
+### 4.2 Estrutura de pacotes
 
-- **Visitante:** vê e pesquisa trilhos, momentos públicos e perfis; ordena por métricas. Ao
-  tentar criar, avaliar, comentar, seguir ou abrir grupos, a aplicação pede para iniciar sessão
-  (o separador Criar mostra “Estás em modo visitante…”).
-- **Registado:** tem ainda “Para ti”, feed personalizado, publicação, avaliações, favoritos,
-  partilha, grupos, notificações e painel de estatísticas.
-- Contas de demonstração: `ana_trails` / `ana123` e `joao_outdoor` / `joao123`.
+```
+pt.traillink.app
+├── MainActivity, TrailLinkApplication
+├── data/
+│   ├── hardware/       ImageStore, LocationTracker, RouteRecorder, RouteRecordingService
+│   ├── local/          TrailLinkDatabase, LocalEntities, LocalDaos, CacheEntry, CacheStore,
+│   │                   AppPreferences, SeedProvider
+│   ├── notifications/  NotificationSyncWorker, TrailNotifier
+│   ├── remote/         TrailLinkApi, ApiClient, ApiErrors, NetworkMonitor
+│   ├── repository/     TrailLinkRepository, RepoResults (LoadResult, ActionResult)
+│   └── sync/           OutboxOperation, OutboxProcessor, OutboxSyncWorker, RoomOutboxStore, IdRemapper
+├── di/                 AppContainer
+├── domain/             model/Models.kt, GeoUtils, RouteFilter, TrailQueryEngine, Visibility
+├── ui/                 auth, chat, components, createpost, createtrail, explore, favourites, feed,
+│                       groups, notifications, postdetail, profile, settings, shell, theme, traildetail
+└── util/               Formatters
+```
 
-### 6.3 GPS e gravação de percurso
+- **`domain`** — Kotlin puro, sem dependências Android: modelos `@Serializable` partilhados pela
+  rede, pelo Room e pela UI, e regras testáveis (distâncias, filtro de GPS, pesquisa, visibilidade).
+- **`data`** — fontes de dados e hardware. Só o repositório é visível para os ViewModels (os
+  componentes de hardware são passados diretamente aos ecrãs que os usam).
+- **`ui`** — um pacote por módulo funcional, cada um com ecrã(s) e ViewModel.
 
-- `LocationTracker` usa `LocationManager`: só o fornecedor GPS quando está ligado e a rede como
-  alternativa; atualizações a cada 3 s / 6 m.
-- `RouteFilter` (domínio, com testes) descarta pontos com precisão pior do que 120 m, saltos
-  acima de 1 km e pontos a menos de 12 m do anterior.
-- `RouteRecordingService` é um serviço em primeiro plano com
-  `foregroundServiceType="location"`. Mostra a notificação persistente “A gravar percurso” com
-  o número de pontos, a distância e a ação **Parar**. O estado partilhado `RouteRecorder`
-  (`StateFlow`) é observado pelo `CreateTrailViewModel`, por isso a gravação continua com o ecrã
-  desligado e o percurso aparece no mapa ao regressar.
-- Os mapas usam osmdroid (OpenStreetMap), sem chave de API: polyline, marcadores de início e fim
-  e toques no mapa como pontos do percurso.
+### 4.3 Contentor de dependências
 
-### 6.4 Câmara e galeria
+O `AppContainer` (criado em `TrailLinkApplication.onCreate`) constrói uma única vez:
+`Json` configurado (`ignoreUnknownKeys`, `coerceInputValues`, …), a base de dados Room com
+`fallbackToDestructiveMigration`, `SeedProvider`, `CacheStore`, `OutboxProcessor` com
+`RoomOutboxStore`, `AppPreferences`, `NetworkMonitor`, `ApiClient`, `TrailLinkRepository`,
+`ImageStore`, `LocationTracker`, `RouteRecordingController` e `TrailNotifier`, além de um
+`CoroutineScope` da aplicação (`SupervisorJob + Dispatchers.IO`).
 
-- Câmara: `ActivityResultContracts.TakePicture` com `FileProvider`.
-- Galeria: Photo Picker (`PickVisualMedia.ImageOnly`), que não precisa de permissão de
-  armazenamento.
-- `ImageStore` reduz a imagem (lado maior até cerca de 1600 px), corrige a orientação e
-  comprime em JPEG com qualidade 82 antes de a converter em data URL base64.
+No arranque, o contentor subscreve `NetworkMonitor.reconnections` para agendar o reenvio da
+outbox e agenda-o também se a fila não estiver vazia. A aplicação cria o canal de notificações,
+agenda o `NotificationSyncWorker` e chama `ensureSeeded()` para que o primeiro ecrã tenha dados.
+A injeção é manual: para um projeto desta dimensão é mais legível do que um *framework* e mantém
+a construção num único sítio. Cada ViewModel é criado por uma *factory* (`viewModelFactory {
+initializer { … } }`) que recebe as dependências.
 
-### 6.5 Permissões pedidas no momento certo
+### 4.4 Fluxo de estado MVVM
 
-| Permissão | Quando é pedida | Porquê |
+![Fluxo MVVM](img/mvvm.svg)
+
+*Figura 2 — Fluxo MVVM: o ecrã emite eventos, o ViewModel expõe um `StateFlow` imutável e o repositório decide entre Room, rede e outbox.*
+
+1. O ecrã obtém o ViewModel com `viewModel(factory = …)` e observa `state` com
+   `collectAsStateWithLifecycle()`.
+2. Cada interação chama um método do ViewModel (`setQuery`, `toggleFollow`, `rate`, …).
+3. O ViewModel lança uma corrotina em `viewModelScope`, chama funções `suspend` do repositório e
+   atualiza o estado com `_state.update { it.copy(…) }`.
+4. O repositório devolve `LoadResult.Success(data, fromCache)` / `LoadResult.Error(message)` para
+   leituras e `ActionResult.Ok` / `ActionResult.Error` para escritas.
+5. Mensagens pontuais (`message`) são mostradas num *snackbar* global (`LocalNotify`) e
+   consumidas com `consumeMessage()`.
+
+Regras de apresentação que merecem teste vivem como propriedades calculadas do `UiState`
+(`ExploreUiState.forYou`, `FeedUiState.visiblePosts`, `ProfileUiState.totalViews`,
+`ChatUiState.canPost`, …), o que permite testá-las sem Android.
+
+### 4.5 Repositório
+
+O `TrailLinkRepository` concentra três estratégias:
+
+| Estratégia | Usada em | Comportamento |
 |---|---|---|
-| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | Ao tocar em “Perto de mim” (Explorar) ou em “Onde estou”/gravar (Criar trilho) | Pesquisa por proximidade e percurso GPS |
-| `CAMERA` | Ao escolher “Câmara” na capa do trilho ou num momento | Tirar a fotografia |
-| `POST_NOTIFICATIONS` (Android 13+) | Ao ativar as notificações em Definições | Mostrar notificações Android |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | Declaradas no manifesto (não pedem diálogo) | Gravação em primeiro plano |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Declaradas no manifesto | Acesso ao gateway e deteção da rede |
+| `loadFromCacheOrRemote` | todas as leituras | Sem rede: devolve o Room (`fromCache = true`) ou erro se não houver dados. Com rede: pede ao servidor, guarda no Room e devolve; se falhar, recorre ao Room. Objetos com id local (`local_*`) são lidos só do Room. |
+| `offlineCapable` | criar trilho, aderir a trilho, criar momento, comentar, enviar mensagem, avaliar/gostar, seguir/deixar de seguir, marcar notificação, criar lista, adicionar à lista | Online: executa no servidor. Sem rede ou com falha retentável: aplica a alteração no Room e enfileira a operação. Erros `4xx` são mostrados ao utilizador. |
+| `action` | registo, editar perfil, partilhar, entrar numa conversa, adicionar/remover membro, mudar permissão | Exige rede; sem rede devolve “Estás sem ligação. Podes preparar o conteúdo, mas publicar precisa de rede.” |
 
-O GPS e a câmara estão declarados como `uses-feature` com `required="false"`, para a aplicação
-instalar em dispositivos sem estes sensores. Não é pedida `ACCESS_BACKGROUND_LOCATION`, porque a
-gravação começa sempre com a aplicação visível e o serviço em primeiro plano mantém o acesso.
+O login tenta o servidor e, sem rede ou com `IOException`, faz login local com as contas da
+semente (`localLogin`), gerando um token com a mesma forma do servidor.
 
-### 6.6 Estado offline e sincronização na interface
+### 4.6 Módulos funcionais
 
-- Os ecrãs Explorar, Momentos, Grupos, Perfil, Detalhe do trilho e Detalhe do momento mostram
-  `OfflineNotice` quando os dados vêm da base local.
-- As mensagens de erro de rede e de permissões são mostradas em português (snackbar).
-- Em Definições aparecem o estado da ligação, o número de alterações pendentes e
-  “Sincronizar agora”.
+| Módulo | Ecrãs (rota) | ViewModel | Chamadas ao repositório |
+|---|---|---|---|
+| Explorar | `ExploreScreen` (`explore`) | `ExploreViewModel` | `getTrails(TrailQuery)`, `getUsers()`, `follow()` |
+| Momentos | `FeedScreen` (`feed`) | `FeedViewModel` | `getVisiblePosts()`, `getUsers()`, `getAllTrails()`, `rate()` |
+| Criar | `CreateHubScreen` (`create`), `CreateTrailScreen` (`create-trail`), `CreatePostScreen` (`create-post?trailId=`) | — / `CreateTrailViewModel` / `CreatePostViewModel` | `createTrail()`, `getAllTrails()`, `createPost()` |
+| Detalhe do trilho | `TrailDetailScreen` (`trail/{trailId}`) | `TrailDetailViewModel` | `getTrail()`, `getUsers()`, `getReviews()`, `getMyRating()`, `getPosts(trailId)`, `getUser()`, `joinTrail()`, `rate()` |
+| Detalhe do momento | `PostDetailScreen` (`post/{postId}`) | `PostDetailViewModel` | `getPost()`, `getComments()`, `getUsers()`, `getAllTrails()`, `getMyRating()`, `rate()`, `addComment()` |
+| Grupos / Chat | `GroupsScreen` (`groups`), `ChatScreen` (`chat/{trailId}`) | `GroupsViewModel`, `ChatViewModel` | `getConversations()`, `getConversation()`, `sendMessage()`, `joinConversation()`, `addMember()`, `removeMember()`, `setConversationPermission()` |
+| Perfil / Estatísticas | `ProfileScreen` (`profile`, `person/{userId}`), `FavouritesScreen` (`favourites/{ownerId}/{listId}`) | `ProfileViewModel`, `FavouritesViewModel` | `getUser()`, `getStats()`, `getAllTrails()`, `getUserPosts()`, `getLists()`, `follow()`, `updateProfile()` |
+| Partilha e listas | `ShareSheet`, `SaveToListDialog` (componentes) | `ShareViewModel`, `SaveToListViewModel` | `getUsers()`, `share()`, `getLists()`, `addToList()`, `createList()` |
+| Notificações | `NotificationsScreen` (`notifications`) | `NotificationsViewModel` | `getNotifications()`, `markNotificationRead()` |
+| Definições | `SettingsScreen` (`settings`) | `SettingsViewModel` | `updateApiBase()`, `setNotificationsEnabled()`, `clearOfflineCacheAndReseed()`, `syncPendingOperations()`, `logout()` |
+| Autenticação | `AuthScreen` (`auth`) | `AuthViewModel` | `login()`, `register()` |
 
----
+**Explorar.** O estado guarda consulta, categoria, ordenação, “perto de mim”, localização e modo
+(Trilhos/Pessoas). A pesquisa por texto espera 320 ms antes de pedir (`delay` com cancelamento do
+pedido anterior). “Perto de mim” pede a permissão de localização, obtém a posição com
+`LocationTracker.currentLocation()` e filtra os trilhos cujo primeiro ponto está a menos de 80 km.
+A secção **“Para ti”** (`forYou`) só aparece com sessão iniciada e sem pesquisa, filtro ou “perto
+de mim”: cada trilho recebe `0,4 × avgRating/5`, mais `0,8` se a categoria corresponder a um
+interesse do utilizador e `0,65` se o criador for seguido; mostram-se os 5 primeiros. O modo
+Pessoas filtra os utilizadores por username, `@tag` e descrição e permite seguir.
+
+**Momentos.** Três modos: *Tudo* (todos os momentos visíveis, por data), *Seguindo* (autores
+seguidos e o próprio) e *Para ti*, em que cada momento soma `2,0` (autor seguido), `1,7` (próprio),
+`1,2` (trilho a que aderiu), `0,8` (categoria de interesse) e `likes/1000`, com desempate por
+data; para visitantes o modo *Para ti* mostra os públicos por data. O gosto é uma avaliação com
+0 estrelas e `liked = true`.
+
+**Criar.** O hub mostra os dois tipos de publicação e dicas. `CreateTrailViewModel` valida nome,
+zona e pelo menos 2 pontos; os pontos tocados no mapa são rejeitados se estiverem a menos de 10 m
+do anterior e o percurso tem no máximo 250 pontos; cada ponto é renomeado (“Início”, “Ponto n”,
+“Fim”). A gravação GPS é delegada no `RouteRecordingController` (secção 6.3) e o ViewModel observa
+o seu estado; sair do ecrã não pára a gravação. `CreatePostViewModel` pré-seleciona um trilho a que
+o utilizador aderiu, exige foto para *Story*/*Foto* e texto para *Nota* (máx. 700 carateres) e só
+permite a visibilidade *Só o grupo* a membros do trilho.
+
+**Detalhe do trilho.** Carrega em paralelo utilizadores, opiniões, a avaliação do próprio,
+momentos do trilho e criador. A avaliação é feita numa folha com estrelas, “Gostei deste trilho”,
+“A tua opinião” e “O que podia ser melhor?”. Aderir ao trilho junta o utilizador à conversa. Todas
+as ações de escrita pedem sessão a visitantes.
+
+**Grupos e Chat.** `GroupsViewModel` ordena as conversas pela mensagem mais recente. O
+`ChatScreen` atualiza a conversa a cada 7 s, mostra um botão para entrar quando o utilizador não é
+membro e, para o criador, um painel com a permissão, a adição por `@tag` (validada com
+`GET /api/users?q=`) e a remoção de membros.
+
+**Perfil.** Carrega o perfil e, em paralelo, estatísticas, trilhos, momentos visíveis e listas. O
+painel usa os agregados do serviço `stats`; quando estes estão a zero, recorre à soma dos
+conteúdos publicados (`ProfileUiState.publishedCount`, `totalViews`, `totalLikes`,
+`ratingAverage`). Mostra quatro indicadores, a classificação média, um histograma de 1 a 5
+estrelas e um gráfico de atividade por mês. O próprio utilizador edita a descrição e os
+interesses (separados por vírgula, ponto e vírgula ou mudança de linha).
+
+**Notificações.** Lista as notificações do utilizador, marca como lida ao tocar e tem “marcar
+todas”. O contador do sino é atualizado ao mudar de ecrã e a cada 60 s.
+
+**Definições.** Valida e guarda o endereço da API (com botão “Predefinição”), ativa as
+notificações (pedindo `POST_NOTIFICATIONS` no Android 13+), mostra o número de alterações por
+enviar com “Sincronizar agora”, “Restaurar cache offline” (que mantém a sessão, o servidor e a
+outbox) e “Terminar sessão”.
+
+**Autenticação.** Alterna entre entrar e criar conta, mostra/esconde a palavra-passe, tem botões
+que preenchem as contas `ana_trails` e `joao_outdoor` e a opção de continuar como visitante.
+
+## 5. Modelo de dados do cliente e sincronização offline
+
+### 5.1 Modelos de domínio
+
+Os modelos de `domain/model/Models.kt` são `@Serializable` e são usados sem conversão pela API
+(Retrofit), pelo Room (coluna `payload`) e pela UI.
+
+| Modelo | Campos principais |
+|---|---|
+| `User` | `id`, `username`, `tag`, `email?`, `password?`, `description`, `avatarUrl?`, `interests`, `followers`, `following`, `createdAt` |
+| `Trail` | `id`, `creatorId`, `name`, `area`, `category`, `difficulty`, `description`, `waypoints`, `distanceKm`, `elevationGainM`, `permission`, `createdAt`, `stats: TrailStats`, `joiners`, `coverUrl` |
+| `Waypoint` / `TrailStats` | `index`, `lat`, `lng`, `label` / `views`, `likes`, `avgRating`, `ratingCount` |
+| `Post` / `PostStats` | `id`, `trailId`, `authorId`, `type`, `imageUrl`, `caption`, `createdAt`, `stats`, `visibility` / `views`, `likes` |
+| `Comment` | `id`, `postId`, `authorId`, `body`, `createdAt` |
+| `Rating`, `Aggregate`, `RateResponse`, `ReviewSummary` | avaliação, agregado `{avg, count, likes}` e resumo com a lista de opiniões |
+| `FavouriteList` | `id`, `ownerId`, `name`, `trailIds` |
+| `Conversation`, `Member`, `Message` | conversa do trilho, membros com `role`, mensagens |
+| `AppNotification` / `UserStats` | notificação / agregados do painel |
+| `SeedBundle` | conteúdo de `seed.json` |
+| `TrailQuery` (não serializado) | `q`, `category`, `area`, `sort`, `lat`, `lng`, `radiusKm` |
+
+| Enumeração | Valores (etiqueta → valor JSON) |
+|---|---|
+| `Category` | Caminhada `hiking`, Trail running `trail-running`, Ciclismo `cycling`, Montanhismo `mountaineering`, Família `family` |
+| `Difficulty` | Fácil `easy`, Moderado `moderate`, Difícil `hard` |
+| `Permission` | Aberto `open`, Amigos `friends`, Anúncios `broadcast` |
+| `PostType` | Story `story`, Foto `photo`, Nota `note` |
+| `Visibility` | Pública `public`, Seguidores `followers`, Só o grupo `group` |
+| `SortOption` | Recentes `date`, Melhor avaliados `rating`, Mais vistos `views`, Mais gostados `likes` |
+| `TargetType` | `trail`, `post` |
+
+### 5.2 Base de dados Room
+
+![Modelo de dados local](img/modelo-room.svg)
+
+*Figura 3 — Tabelas da base de dados `traillink_cache.db` (versão 2).*
+
+Cada tabela de conteúdo guarda as colunas que são consultadas, filtradas ou remapeadas (ids,
+chaves de relação, datas, `read`, `pending`) e o objeto completo em JSON na coluna `payload`.
+Assim, o modelo de domínio continua a ser a única definição dos dados e um campo novo vindo de um
+serviço não obriga a migrar o esquema. As relações são lógicas, através de colunas indexadas, sem
+chaves estrangeiras declaradas.
+
+| Tabela | Chave | Índices | Notas |
+|---|---|---|---|
+| `users` | `id` | — | `username`, `payload`, `updatedAt` |
+| `trails` | `id` | `creatorId` | `pending` marca trilhos criados offline |
+| `posts` | `id` | `trailId`, `authorId` | `pending` |
+| `comments` | `id` | `postId` | `pending` |
+| `conversations` | `id` | `trailId` | `payload` sem as mensagens |
+| `messages` | `id` | `conversationId` | `pending` |
+| `notifications` | `id` | `userId` | `read` |
+| `cache_entries` | `key` | — | documentos lidos inteiros: `reviews:*`, `myrating:*`, `lists:*`, `stats:*`, `meta:seeded` |
+| `pending_operations` | `id` (autoincremento) | — | outbox: `type`, `payload`, `localId`, `createdAt`, `attempts`, `lastError` |
+| `id_mappings` | `localId` | — | id local → id do servidor |
+
+Os DAO (`UserDao`, `TrailDao`, `PostDao`, `CommentDao`, `ConversationDao`, `NotificationDao`,
+`OutboxDao`, `CacheDao`) seguem duas regras: uma atualização vinda do servidor apaga apenas linhas
+sincronizadas (`DELETE … WHERE pending = 0 AND id NOT IN (:keep)`) e nunca as criadas offline; e
+existem consultas de remapeamento (`remapTrail`, `remapPost`, `reassignMessages`, `remapId`) que
+trocam o id local pelo do servidor dentro das colunas e do JSON.
+
+**Semente.** `app/src/main/assets/seed.json` contém 4 utilizadores, 6 trilhos, 5 momentos,
+4 comentários, 6 avaliações, 3 listas, 3 conversas, 5 notificações e 4 registos de estatísticas
+(os mesmos dados semente do backend). `CacheStore.seedIfNeeded()` insere-a numa transação na
+primeira execução, calcula os resumos de opiniões e grava `meta:seeded`. “Restaurar cache offline”
+apaga o conteúdo sincronizado e volta a semear, preservando a outbox e as linhas pendentes.
+
+### 5.3 Arquitetura offline-first
+
+![Escrita offline e reenvio](img/sincronizacao.svg)
+
+*Figura 4 — Escrita offline (`offlineCapable`) e reenvio da outbox (`OutboxProcessor.flush`).*
+
+**Operações em fila.** `OutboxOperation` é uma classe selada serializada com `kotlinx`:
+
+| Operação (`type`) | Dados | Cria id local |
+|---|---|---|
+| `create_trail` | `localId`, `CreateTrailRequest` | sim (`local_trail_…`) e um grupo local `local_conversation_…` |
+| `join_trail` | `trailId`, `tag` | não |
+| `create_post` | `localId`, `CreatePostRequest` | sim (`local_post_…`) |
+| `add_comment` | `localId`, `postId`, `body` | sim (`local_comment_…`) |
+| `send_message` | `localId`, `conversationId`, `body` | sim (`local_message_…`) |
+| `rate` | `RateRequest` | não |
+| `follow` | `targetId`, `unfollow` | não |
+| `mark_notification_read` | `notificationId` | não |
+| `create_list` | `localId`, `CreateListRequest` | sim (`local_list_…`) |
+| `add_to_list` | `listId`, `trailId` | não |
+
+**Ids locais e `IdRemapper`.** Os objetos criados offline recebem `local_<tipo>_<12 hex>`.
+Operações posteriores podem referi-los (um comentário a um momento ainda local, um momento num
+trilho ainda local). Antes de enviar cada operação, `IdRemapper.rewrite` substitui no JSON apenas
+valores de *string* completos (`"local_trail_…"`) pelos ids reais guardados em `id_mappings`, para
+não tocar em ids que sejam prefixo de outros nem em texto livre. `CacheStore.resolveId` permite que
+ecrãs que ainda tenham o id local abram o objeto já sincronizado.
+
+**Processamento.** `OutboxProcessor.flush` corre sob um `Mutex` e lê sempre a cabeça da fila, pelo
+que também envia operações acrescentadas durante o reenvio:
+
+- **sucesso** — se a operação criou um objeto, `onCreated` grava o mapeamento e chama
+  `CacheStore.remapId`, que apaga a linha temporária e atualiza referências (momentos do trilho,
+  conversa, comentários, documentos chave/valor);
+- **falha retentável** (`IOException`, HTTP 5xx, 408, 429) — regista a tentativa, pára e devolve
+  `interrupted = true`; o `OutboxSyncWorker` devolve `Result.retry()`;
+- **rejeição** (outros erros HTTP, normalmente 4xx) — `onRejected` remove a linha otimista
+  (`discardLocal`) e a operação sai da fila para não bloquear as seguintes.
+
+**`NetworkMonitor`.** Regista um `NetworkCallback` por omissão e expõe `isOnline: StateFlow` (rede
+com capacidade `INTERNET`) e `reconnections`, que emite a cada transição de offline para online.
+
+**Reenvio.** `OutboxSyncWorker.enqueue` cria um `OneTimeWorkRequest` único (`KEEP`) com restrição
+`NetworkType.CONNECTED` e *backoff* exponencial de 30 s. É agendado depois de cada operação
+enfileirada, a cada reconexão e no arranque se a fila não estiver vazia; o
+`NotificationSyncWorker` e o botão “Sincronizar agora” chamam `syncPendingOperations()`
+diretamente.
+
+**Proteção contra atualizações.** Se uma lista de utilizadores ou de notificações chegar do
+servidor antes de a fila ser enviada, `reapplyQueuedLocalEffects()` volta a aplicar os *follows* e
+as marcações de lida pendentes. `mergeRemoteLists` mantém listas criadas offline e trilhos
+acrescentados offline a listas existentes.
+
+**Ações offline vs. online:**
+
+| Disponível offline (aplicada localmente e enviada depois) | Requer ligação |
+|---|---|
+| Ver trilhos, momentos, perfis, grupos, notificações, opiniões, listas e estatísticas guardados | Registar conta |
+| Pesquisar e ordenar trilhos (`TrailQueryEngine`) e pesquisar pessoas | Editar perfil |
+| Criar trilho (com grupo local) e aderir a trilho guardado | Partilhar conteúdo |
+| Publicar momento, comentar, avaliar e gostar | Entrar numa conversa pelo botão do chat |
+| Enviar mensagem numa conversa guardada | Adicionar/remover membros e mudar permissões |
+| Seguir/deixar de seguir; marcar notificações como lidas | Login de contas que não estão na semente |
+| Criar listas e adicionar trilhos | — |
+| Login das contas de demonstração (secção 8) | — |
+
+## 6. Interface, hardware móvel e permissões
+
+### 6.1 Navegação e ecrãs
+
+![Navegação](img/navegacao.svg)
+
+*Figura 5 — Grafo de navegação: separadores, ecrãs empilhados e regras para visitantes.*
+
+`TrailLinkApp` define um `NavHost` com início em `explore` e uma `NavigationBar` com cinco
+separadores (Explorar, Momentos, Criar, Grupos, Perfil) que guardam e restauram o estado
+(`saveState`/`restoreState`). Os ecrãs de detalhe escondem a barra. A `MainActivity` (modo
+`singleTop`, *edge-to-edge*) lê o *extra* `destination` em `onCreate` e `onNewIntent` para abrir
+as notificações ou o formulário de trilho quando o utilizador toca numa notificação do sistema.
+
+**Visitante vs. utilizador autenticado.** O visitante explora e pesquisa trilhos e pessoas, vê
+perfis, opiniões e momentos públicos. Aderir, avaliar, gostar, comentar, partilhar, guardar,
+publicar, seguir e abrir grupos chamam `onRequireAuth()`, que abre `auth`; depois de entrar, o
+ecrã anterior é retomado. Grupos, Criar e Perfil mostram um convite para entrar.
+
+**Desenho.** Material 3 com paleta própria clara e escura (`values-night`, `isSystemInDarkTheme`),
+componentes partilhados em `ui/components` (`TrailCard`, `PostCard`, `TrailMap`, `Avatar`,
+`TrailImage`, `OfflineNotice`, `ShareSheet`, `SaveToListDialog`) e uma barra superior com o sino
+de notificações e o acesso às Definições. As imagens remotas são carregadas com Coil; as *data
+URLs* são descodificadas em `Dispatchers.IO`.
+
+### 6.2 Mapa OpenStreetMap
+
+`TrailMap` integra um `MapView` da osmdroid num `AndroidView`, com mosaicos `MAPNIK` escalados ao
+DPI e ligação ao ciclo de vida (`onResume`/`onPause`/`onDetach`). Desenha uma `Polyline` verde com
+os pontos ordenados, um marcador por ponto (Início, Ponto n, Fim) e, opcionalmente, a posição do
+utilizador; ajusta o enquadramento aos pontos só depois do primeiro *layout* (evita um ciclo
+infinito da osmdroid com a vista a 0×0). Em modo edição, um `MapEventsOverlay` converte toques em
+pontos. O centro inicial é Portugal continental (39,69; −8,13).
+
+### 6.3 GPS e gravação em segundo plano
+
+![Gravação GPS](img/gps.svg)
+
+*Figura 6 — Cadeia de gravação de percurso por GPS.*
+
+- **`LocationTracker.currentLocation()`** — usa a última posição conhecida (GPS ou rede, a mais
+  recente); se não existir, pede uma posição única (`getCurrentLocation` no Android 11+ ou
+  `requestSingleUpdate`).
+- **`locationUpdates()`** — `callbackFlow` com pedidos a cada 3 s / 6 m, só do fornecedor GPS
+  quando ativo (rede apenas se o GPS estiver desligado), descartando posições com precisão pior do
+  que 120 m.
+- **`RouteFilter`** — regras partilhadas pelo ecrã e pelo serviço: precisão ≤ 120 m; salto
+  superior a 1 km entre posições consecutivas é rejeitado; passo inferior a 12 m só move o
+  marcador; caso contrário, acrescenta um ponto.
+- **`RouteRecorder.shared`** — estado do processo (`active`, `points`, `currentLocation`, `error`,
+  `startedAt`) num `StateFlow`; sobrevive à recriação do ecrã.
+- **`RouteRecordingService`** — serviço em primeiro plano declarado com
+  `foregroundServiceType="location"`, iniciado com `ServiceCompat.startForeground(…,
+  FOREGROUND_SERVICE_TYPE_LOCATION)`. Mostra a notificação silenciosa “A gravar percurso — N pontos
+  · X km” (canal `traillink_route_recording`, importância baixa) com a ação **Parar**; tocar nela
+  reabre `create-trail`. Se não conseguir arrancar ou se o fluxo terminar por falta de permissão,
+  regista o erro em `RouteRecorder` e o ecrã mostra-o.
+
+### 6.4 Câmara, galeria e processamento de imagem
+
+- **Câmara:** `ActivityResultContracts.TakePicture` grava num ficheiro em
+  `cacheDir/trail_images/` exposto por `FileProvider` (`${applicationId}.fileprovider`). A
+  permissão `CAMERA` é pedida só quando necessária.
+- **Galeria:** Photo Picker (`PickVisualMedia.ImageOnly`), que não precisa de permissão; o ficheiro
+  é copiado para a mesma pasta.
+- **Processamento (`ImageStore.fileToDataUrl`):** lê as dimensões sem descodificar, reduz por
+  potências de 2 até o lado maior ficar ≤ 1600 px, roda segundo a orientação EXIF (90°, 180°, 270°),
+  comprime em JPEG a 82 % e devolve `data:image/jpeg;base64,…`. O ficheiro temporário é apagado
+  logo a seguir.
+
+### 6.5 Notificações locais
+
+- **No ecrã:** `NotificationsScreen` e o contador do sino (atualizado a cada 60 s com sessão).
+- **Em segundo plano:** `NotificationSyncWorker` é um trabalho periódico de 15 min com restrição de
+  rede. Com sessão, envia primeiro a outbox; se as notificações estiverem ativas e o sistema o
+  permitir (`TrailNotifier.canNotify()`), obtém as notificações, escolhe as não lidas ainda não
+  mostradas, apresenta no máximo as 5 mais recentes e guarda os ids de todas no DataStore para não
+  as repetir.
+- **`TrailNotifier`:** canal `traillink_activity` (importância por omissão), estilo `BigText`,
+  categoria social; tocar abre a aplicação no ecrã de notificações.
+
+### 6.6 Permissões em runtime e degradação
+
+| Permissão | Tipo | Onde é pedida | Se for negada |
+|---|---|---|---|
+| `INTERNET`, `ACCESS_NETWORK_STATE` | normal | instalação | — |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | runtime | “Perto de mim” (Explorar); localizar, adicionar posição e gravar (Criar trilho) | Explorar mostra “Sem permissão de localização não consigo mostrar trilhos perto de ti.”; em Criar trilho o percurso pode ser marcado tocando no mapa. |
+| `CAMERA` | runtime | ao escolher “câmara” em Criar trilho/momento | Mensagem a sugerir a galeria (Photo Picker sem permissão). |
+| `POST_NOTIFICATIONS` (Android 13+) | runtime | ao ativar notificações nas Definições | O interruptor fica desligado; a lista de notificações na aplicação continua disponível. |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | normal | instalação | Sem permissão de localização o serviço não arranca e é mostrado o erro. |
+
+`android.hardware.location.gps` e `android.hardware.camera` são declarados com
+`required="false"`, pelo que a aplicação instala em dispositivos sem estes componentes. Não é
+pedida localização em segundo plano: a gravação continua com o ecrã desligado porque o serviço em
+primeiro plano é iniciado enquanto a aplicação está visível.
 
 ## 7. Testes, verificação e execução
 
-### 7.1 Testes unitários
+### 7.1 Testes unitários da aplicação
 
-Existem **55 testes** em 12 ficheiros (`app/src/test`), em JVM e Robolectric:
+Existem **55 testes em 12 classes** em `app/src/test/java/pt/traillink/app/`. Os testes de Room
+correm com Robolectric (`@Config(sdk = [35])`) e uma base de dados em memória; os restantes são
+JUnit puro com `kotlinx-coroutines-test`.
 
-| Ficheiro | Testes | O que verifica |
+| Classe | Testes | O que valida |
 |---|---|---|
-| `GeoUtilsTest` | 6 | Haversine, distância do percurso, arredondamento, casos vazios |
-| `VisibilityTest` | 5 | Visibilidade pública, seguidores, grupo, autor e visitante |
-| `TrailQueryEngineTest` | 6 | Pesquisa, categoria, zona, raio, ordenação |
-| `ExploreUiStateTest` | 4 | Ranking “Para ti” e limites |
-| `ProfileUiStateTest` | 4 | Estatísticas do painel e valores de recurso |
-| `ApiResponseTest` | 3 | Contratos JSON de follow/share e `/health` |
-| `CacheStoreRoomTest` | 5 | Room em memória: seed, refresh que mantém linhas pendentes, remapeamento de ids, fila |
-| `OutboxProcessorTest` | 4 | Ordem de envio, paragem em falha de rede, 5xx e 4xx, operações novas durante o envio |
-| `IdRemapperTest` | 3 | Substituição de ids locais em JSON |
-| `RouteFilterTest` | 4 | Primeiro ponto, saltos, passo mínimo, precisão |
-| `RouteRecorderTest` | 2 | Percurso com ruído e paragem da gravação |
-| `OfflinePersistenceRepositoryTest` | 9 | Criação online visível offline, fila com remapeamento, listas e follows que sobrevivem a refresh, grupo local de trilho criado ou juntado offline |
+| `domain/GeoUtilsTest` | 6 | Haversine Lisboa–Porto, distância nula, soma de segmentos com arredondamento, menos de 2 pontos, distância ao início, sem pontos. |
+| `domain/VisibilityTest` | 5 | Visitante só vê públicos; autor vê sempre; seguidores; grupo; público para qualquer sessão. |
+| `domain/TrailQueryEngineTest` | 6 | Texto em nome/zona/descrição sem distinção de maiúsculas; categoria + zona; raio; ordenação por data, avaliação, visualizações e gostos; consulta vazia. |
+| `domain/RouteFilterTest` | 4 | Primeiro ponto, salto > 1 km, passo < 12 m, limite de precisão de 120 m. |
+| `data/hardware/RouteRecorderTest` | 2 | Percurso ruidoso filtrado; pontos iniciais mantidos e posições ignoradas depois de parar. |
+| `ui/explore/ExploreUiStateTest` | 4 | “Para ti” vazio para visitantes e durante pesquisa/filtros; ordem interesses > seguidos > avaliação; máximo de 5. |
+| `ui/profile/ProfileUiStateTest` | 4 | Painel recorre aos conteúdos quando `stats` está vazio; prefere agregados; zeros; `isSelf`/`isFollowing`. |
+| `data/remote/ApiResponseTest` | 3 | Contratos JSON de `follow`, `share` (campos extra ignorados) e `/health`. |
+| `data/sync/IdRemapperTest` | 3 | Substitui só valores JSON completos; vários mapeamentos; deteção de ids locais. |
+| `data/sync/OutboxProcessorTest` | 4 | Ordem e reescrita de ids; paragem em erro de rede; 5xx mantidas e 4xx descartadas; operações acrescentadas durante o reenvio. |
+| `data/local/CacheStoreRoomTest` | 5 | Semente uma só vez; atualização que mantém linhas offline; mensagens pendentes; remapeamento; reenvio pelo Room com momento dependente de trilho local. |
+| `data/repository/OfflinePersistenceRepositoryTest` | 9 | Trilho criado online legível offline; momento offline enfileirado e remapeado; listas criadas/alteradas offline mantidas e reescritas; lista rejeitada removida; *follow* e marcação de lida não desfeitos por atualizações; grupo local de trilho criado offline; adesão offline atualiza o grupo. |
 
-Comando: `./gradlew testDebugUnitTest lintDebug` (o lint termina sem erros nem avisos: 0 problemas).
-O AGP fica na 9.4.1 de propósito, por ser a versão mais recente suportada pelo Android Studio
-Quail 4 (2026.1.4); por isso o aviso de "AGP mais recente" está desativado em `app/build.gradle.kts`.
+Os testes correm com:
 
-### 7.2 Validação manual
+```bash
+./gradlew :app:testDebugUnitTest
+./gradlew testDebugUnitTest lintDebug      # testes + lint
+```
 
-No emulador foram percorridos: login, logout e modo visitante; exploração, ordenação e
-pesquisa de pessoas; criação de trilho com pontos no mapa e GPS; detalhe com mapa; avaliação,
-review, “o que pode melhorar” e gostos; comentários e partilha; momento com câmara e
-visibilidade restrita; favoritos e notificações; grupo com membro adicionado por `@tag`,
-mensagens e modo Anúncios; seguir/deixar de seguir; aviso offline e definições.
+Requerem o Android SDK 37 e o JDK do Android Studio; a primeira execução dos testes Robolectric
+transfere o `android-all` da API 35. O *lint* desativa apenas a verificação
+`AndroidGradlePluginVersion`, porque o AGP é mantido em 9.4.1 para sincronizar no Android Studio
+utilizado.
 
-### 7.3 Como executar
+### 7.2 Verificação do backend
 
-**Backend (Docker):**
+Os sete serviços foram executados localmente com Node.js (`tsx src/index.ts`, `DATA_FILE` numa
+pasta temporária) e exercitados através do gateway com `curl`, a 11 de dezembro de 2026:
+
+| Pedido | Resultado |
+|---|---|
+| `GET /health` | `200` com os 6 prefixos |
+| `POST /api/users/login` com palavra-passe errada | `401` |
+| `GET /api/users?q=trail` | `200` `ana_trails`, `joao_outdoor`; sem `email` nem `password` |
+| `GET /api/trails?sort=rating` | `200` `t_estrela` (5,0), `t_geres` (4,9), `t_levada`, `t_sintra`, `t_arrabida`, `t_suspensos` |
+| `GET /api/trails?lat=38.78&lng=-9.39&radius=40` | `200` apenas `t_sintra` |
+| `GET /api/posts` como visitante / como `ana_trails` | `200` 3 momentos públicos / 5 (inclui `followers` e `group`) |
+| `POST /api/trails` sem token / com 1 ponto / válido | `401` / `400` / `201` com `distanceKm` calculada |
+| `GET /api/chat/trail/:id` antes / depois de aderir | `403` / `200` (criador + membro, `open`) |
+| `POST /api/chat/g_t1/messages` (Anúncios) por membro / pela criadora | `403` / `201` |
+| `PUT /api/chat/g_t1/permission` por não criador | `403` |
+| `POST /api/posts` com `group` sem aderir | `403` |
+| `GET /api/posts/p_4/comments` como visitante (momento de grupo) | `403` |
+| `POST /api/posts/rate` (trilho, 5 estrelas) | `200` agregado `{avg 5, count 1, likes 1}`; `GET /trails/:id` reflete `avgRating 5` |
+| `POST /api/posts/rate` com `targetType` inválido | `400` |
+| `POST /api/posts/share` | `200 {ok: true, …}` e notificação `share` |
+| `POST /api/posts/lists/:id/add` por outro utilizador | `403` |
+| `POST /api/users/u_ana/follow` pela própria | `400` |
+| `GET /api/notifications` com / sem token | `200` (`rating`, `join`, …) / `401` |
+| `PATCH /api/trails/:id/stats` sem cabeçalho interno | `403` |
+| `notifications` e `stats` parados: `GET /api/stats/…` e `POST /api/trails` | `503 {"error":"service_unavailable","service":"stats"}` e `201` em 31 ms |
+
+### 7.3 Arranque do backend
+
+**Opção A — Docker Compose (recomendada):**
+
 ```bash
 cd backend
-docker compose up --build
-# verificar: http://localhost:8080/health
+docker compose up --build          # gateway em http://localhost:8080
+curl http://localhost:8080/health
+docker compose down                # parar (acrescentar -v para apagar os volumes)
 ```
 
-**Aplicação Android:** abrir a pasta do projeto no Android Studio, esperar pela sincronização
-do Gradle e correr a configuração `app` num emulador (o gateway fica acessível em
-`http://10.0.2.2:8080/`). Em linha de comandos:
+**Opção B — Node.js local (Node 20+):**
+
 ```bash
-./gradlew :app:installDebug
+cd backend
+for s in users trails posts chat notifications stats gateway; do
+  (cd "services/$s" && npm install)
+done
+for s in users trails posts chat notifications stats gateway; do
+  (cd "services/$s" && npm start > "/tmp/traillink-$s.log" 2>&1) &
+done
+wait
 ```
-Num telemóvel real, alterar o servidor em **Perfil → Definições → Servidor** para o IP do
-computador onde corre o Docker.
 
-### 7.4 Limitações conhecidas
+Sem variáveis de ambiente, o gateway usa `localhost:8081`–`8086` e cada serviço grava em
+`services/<serviço>/data/db.json`.
 
-1. **Autenticação simplificada:** o token é `{id, username}` em base64url, sem assinatura, e as
-   passwords são guardadas em texto simples. Em produção seriam necessários JWT assinado e
-   hashing de passwords.
-2. **Persistência em ficheiros JSON:** simples e suficiente para a demonstração, mas não
-   transacional. No `docker-compose.yml` cada serviço declara um volume em `/data`, mas os
-   serviços escrevem em `/app/data/db.json` (não é definida a variável `DATA_FILE`); por isso os
-   dados sobrevivem a `docker compose stop/start`, mas são repostos ao recriar os contentores.
-3. **Imagens em base64** dentro do JSON; um serviço de ficheiros seria mais adequado.
-4. **Notificações por polling** (WorkManager, mínimo 15 min), sem push (FCM).
-5. **Mapas:** os mosaicos do OpenStreetMap precisam de rede; não há mapas offline.
-6. **Sem contador de “não gosto”**: existem estrelas 0–5, gosto, review e sugestão de
-   melhoria.
-7. **Permissão `friends` do chat:** no servidor comporta-se como `open`; a diferença é só
-   indicativa na interface.
-8. **Fila offline parcial:** registo, edição de perfil, partilha, gestão de membros e alteração
-   de permissões do grupo exigem ligação.
-9. **Conflitos:** não há fusão de edições concorrentes; num refresh prevalece o servidor, exceto
-   nas linhas pendentes.
-10. **Migração da base local:** da versão 1 para a 2 é destrutiva (os dados são recriados a
-    partir do servidor e do `seed.json`).
-11. **Sem testes instrumentados** de Compose nem testes automáticos de contrato entre serviços;
-    não há `healthcheck` por serviço no Compose (o `depends_on` só garante a ordem de arranque).
+### 7.4 Compilar e executar a aplicação
 
----
+```bash
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+./gradlew :app:assembleDebug
+./gradlew :app:installDebug
+adb shell am start -n pt.traillink.app.debug/pt.traillink.app.MainActivity
+```
 
-## 8. Conclusão
+Em alternativa, abrir o projeto no Android Studio e usar **Run**. O APK fica na pasta de
+compilação externa (secção 4.1), por exemplo
+`find "$HOME/Library/Caches/TrailLinkBuild" -name app-debug.apk`.
 
-O TrailLink cumpre os requisitos obrigatórios do enunciado e a maioria dos opcionais. A
-aplicação Android está organizada em módulos MVVM sobre um repositório único, usa GPS e câmara
-na criação de conteúdo, e tem uma base local Room com fila de alterações que a mantém útil sem
-rede. A infraestrutura é formada por seis microserviços REST independentes e um gateway, em
-contentores Docker orquestrados com Docker Compose, desenhados para que a falha de um serviço
-não impeça o funcionamento dos restantes. As limitações listadas em 7.4 são os pontos a
-melhorar numa versão para produção, sobretudo a autenticação, a persistência e as notificações
-push.
+- **Emulador:** usa o endereço predefinido `http://10.0.2.2:8080/` (o anfitrião visto pelo
+  emulador).
+- **Dispositivo físico:** ligar à mesma rede do computador e, em **Perfil → Definições →
+  Servidor**, indicar o IP local do computador (por exemplo `http://192.168.1.20:8080/`). O
+  *manifest* permite tráfego HTTP (`usesCleartextTraffic="true"`).
+
+### 7.5 Contas de demonstração
+
+| Utilizador | Palavra-passe | Perfil |
+|---|---|---|
+| `ana_trails` | `ana123` | Caminhante; criadora de Sintra e Gerês; tem listas e notificações |
+| `joao_outdoor` | `joao123` | Trail runner; segue `ana_trails` e `estrela_club` |
+
+A semente inclui ainda `estrela_club` e `ines_nature`, usados nos trilhos, grupos e momentos de
+exemplo.
+
+## 8. Limitações conhecidas e trabalho futuro
+
+### 8.1 Limitações
+
+1. **Autenticação de demonstração.** O token é um JSON em base64url sem assinatura nem validade,
+   pelo que pode ser forjado; as palavras-passe estão em texto simples no serviço `users` e as das
+   quatro contas de demonstração também em `seed.json` (para o login offline).
+2. **Rotas internas expostas pelo gateway.** `POST /api/notifications` e `POST /api/stats/events`
+   não exigem autenticação; `GET /api/chat/:id/messages` não verifica se quem lê é membro e
+   `POST /api/chat/:id/join` não verifica a adesão ao trilho. O `INTERNAL_TOKEN` tem um valor fixo
+   no código e no Compose.
+3. **Volumes do Compose não usados.** Os volumes estão montados em `/data`, mas `DATA_FILE` não é
+   definido, pelo que cada serviço grava em `/app/data/db.json`, na camada do contentor. Os dados
+   resistem a reinícios, mas perdem-se quando o contentor é recriado (`docker compose down`, nova
+   imagem). Não há `healthcheck`; `depends_on` não espera que os serviços estejam prontos.
+4. **Persistência em ficheiro JSON.** Cada escrita reescreve o ficheiro inteiro de forma síncrona,
+   sem transações nem suporte a várias instâncias; as imagens são guardadas como *data URL* dentro
+   do JSON (pedidos limitados a 10 MB em `trails` e `posts`).
+5. **Permissão “Amigos”.** No servidor tem as mesmas regras de publicação que “Aberto”; a diferença
+   é apenas descritiva.
+6. **Estatísticas incompletas.** Nenhum serviço emite o evento `like`, pelo que `totalLikes` no
+   `stats` não muda com novos gostos; as visualizações de momentos nunca são incrementadas; as de
+   trilhos contam cada abertura do detalhe com rede, mesmo repetida pelo mesmo utilizador.
+7. **Edição e remoção.** A aplicação não edita nem apaga trilhos (o `PUT /trails/:id` existe mas não
+   é usado), nem apaga momentos, comentários, listas ou trilhos de uma lista; não existe endpoint
+   para obter um único momento (a aplicação filtra a lista).
+8. **Notificações por *polling*.** WorkManager a cada 15 min, contador a cada 60 s e chat a cada 7 s;
+   não há push (FCM). No Android 13+ a permissão `POST_NOTIFICATIONS` só é pedida nas Definições,
+   por isso as notificações do sistema só aparecem depois de o utilizador as ativar aí.
+9. **Limites do modo offline.** Registo, edição de perfil, partilha e gestão de grupos exigem rede.
+   O login offline só funciona para as contas da semente e enquanto os seus registos locais mantêm
+   a palavra-passe: uma atualização da lista de utilizadores vinda do servidor substitui-os por
+   versões sem palavra-passe (uma sessão já iniciada continua válida offline).
+10. **Visibilidade com atraso.** O `posts` guarda em cache durante 30 s as respostas de `users` e
+    `trails`; depois de seguir alguém ou aderir a um trilho, momentos restritos podem demorar até
+    30 s a aparecer.
+11. **Mapas offline.** Não há descarga prévia de mapas; sem rede, o mapa depende dos mosaicos que a
+    osmdroid já tenha em cache.
+12. **Migração destrutiva.** A base Room usa `fallbackToDestructiveMigration`; uma futura mudança
+    de esquema sem migração apagaria também a outbox pendente.
+13. **Segurança de transporte.** Tráfego HTTP sem TLS (`usesCleartextTraffic`) e CORS aberto em
+    todos os serviços.
+14. **Testes.** Não há testes instrumentados de Compose nem testes automáticos do backend ou de
+    contrato entre serviços no repositório.
+
+### 8.2 Trabalho futuro
+
+- Tokens JWT assinados e com validade, palavras-passe com *hash* (bcrypt/argon2) e remoção das
+  palavras-passe da semente da aplicação.
+- Rede interna para as rotas entre serviços (ou token interno por segredo), e verificação de
+  membro nas leituras e entradas de conversas.
+- Definir `DATA_FILE=/data/db.json` no Compose, acrescentar `healthcheck` aos sete serviços e usar
+  `depends_on: condition: service_healthy`.
+- Substituir os ficheiros JSON por uma base de dados (PostgreSQL ou MongoDB) e guardar imagens num
+  armazenamento de objetos, mantendo os contratos REST.
+- Emitir eventos `like` e `post_view`, contar visualizações únicas e distinguir de facto a
+  permissão “Amigos” (por exemplo, só seguidores mútuos).
+- Edição e remoção de trilhos, momentos, comentários e listas.
+- Notificações push com FCM e pedido de `POST_NOTIFICATIONS` no primeiro login.
+- Descarga de zonas de mapa para uso offline e adaptação da qualidade das imagens ao tipo de
+  ligação.
+- Migrações Room explícitas, testes instrumentados de UI, testes de contrato e testes
+  automatizados do backend.
