@@ -310,7 +310,6 @@ class CreateTrailViewModel(
         // Leaving the screen does not stop the service: the walk keeps being recorded
         // and the screen picks it up again when reopened (or via the notification).
         recordingJob?.cancel()
-        super.onCleared()
     }
 
     companion object {

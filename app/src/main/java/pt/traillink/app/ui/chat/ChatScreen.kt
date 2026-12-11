@@ -168,7 +168,7 @@ fun ChatScreen(
                 }
             }
 
-            state.loading -> LoadingPane("A abrir a conversa…")
+            state.loading -> LoadingPane(message = "A abrir a conversa…")
             state.error != null && state.conversation == null -> ErrorPane(
                 message = state.error!!,
                 onRetry = { viewModel.load() },

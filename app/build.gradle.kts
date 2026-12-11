@@ -9,7 +9,11 @@ plugins {
 
 android {
     namespace = "pt.traillink.app"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "pt.traillink.app"
@@ -49,6 +53,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
+    lint {
+        // AGP is kept at 9.4.1 on purpose: Android Studio Quail 4 (2026.1.4) supports AGP 7.1-9.4,
+        // so AGP 9.5.x would not sync in the IDE. Remove this line when Studio is updated to Rabbit.
+        disable += "AndroidGradlePluginVersion"
+    }
+
     testOptions {
         // Robolectric runs the Room DAO tests on the JVM and needs the merged resources.
         unitTests.isIncludeAndroidResources = true
@@ -80,6 +90,7 @@ dependencies {
     androidTestImplementation(composeBom)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

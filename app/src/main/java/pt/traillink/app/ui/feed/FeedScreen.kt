@@ -240,7 +240,7 @@ fun FeedScreen(
         }
 
         when {
-            state.loading -> item { LoadingPane("A juntar os momentos…") }
+            state.loading -> item { LoadingPane(message = "A juntar os momentos…") }
             state.error != null && state.posts.isEmpty() -> {
                 item {
                     ErrorPane(state.error!!, onRetry = { viewModel.load() })

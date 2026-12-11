@@ -199,7 +199,7 @@ fun ExploreScreen(
         }
 
         when {
-            state.loading -> item { LoadingPane("A procurar caminhos…") }
+            state.loading -> item { LoadingPane(message = "A procurar caminhos…") }
             state.error != null && state.trails.isEmpty() && state.mode == ExploreMode.TRAILS ->
                 item { ErrorPane(state.error!!, onRetry = { viewModel.refresh() }) }
 

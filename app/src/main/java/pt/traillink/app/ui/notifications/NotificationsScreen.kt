@@ -210,7 +210,7 @@ fun NotificationsScreen(
                 body = "As notificações mostram quem interagiu contigo, mensagens dos grupos e novos momentos.",
                 onLogin = onRequireAuth,
             )
-            state.loading -> LoadingPane("A ver o que há de novo…")
+            state.loading -> LoadingPane(message = "A ver o que há de novo…")
             state.error != null && state.notifications.isEmpty() -> ErrorPane(
                 state.error!!,
                 onRetry = { viewModel.load() },

@@ -113,7 +113,7 @@ fun PostDetailScreen(
         }
 
         when {
-            state.loading -> LoadingPane("A abrir o momento…")
+            state.loading -> LoadingPane(message = "A abrir o momento…")
             state.error != null && state.post == null -> ErrorPane(
                 state.error!!,
                 onRetry = { viewModel.load() },

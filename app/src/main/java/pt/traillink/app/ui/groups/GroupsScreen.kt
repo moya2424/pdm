@@ -131,7 +131,7 @@ fun GroupsScreen(
                 }
             }
             when {
-                state.loading -> item { LoadingPane("A abrir os teus grupos…") }
+                state.loading -> item { LoadingPane(message = "A abrir os teus grupos…") }
                 state.error != null && state.conversations.isEmpty() -> {
                     item { ErrorPane(state.error!!, onRetry = { viewModel.load() }) }
                 }

@@ -139,9 +139,9 @@ fun AppBrandBar(
 @Composable
 fun PageHeading(
     title: String,
+    modifier: Modifier = Modifier,
     eyebrow: String? = null,
     subtitle: String? = null,
-    modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.padding(horizontal = 20.dp)) {
         if (eyebrow != null) {
@@ -260,7 +260,7 @@ fun InfoBanner(
 }
 
 @Composable
-fun LoadingPane(message: String = "A preparar o caminho…", modifier: Modifier = Modifier) {
+fun LoadingPane(modifier: Modifier = Modifier, message: String = "A preparar o caminho…") {
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -399,8 +399,8 @@ fun VisitorGate(
 @Composable
 fun StarDisplay(
     rating: Double,
-    count: Int? = null,
     modifier: Modifier = Modifier,
+    count: Int? = null,
     size: Dp = 15.dp,
     showValue: Boolean = true,
     tint: Color = StarGold,

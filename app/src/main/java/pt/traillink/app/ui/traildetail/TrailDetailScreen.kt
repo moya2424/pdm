@@ -55,6 +55,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -145,7 +146,7 @@ fun TrailDetailScreen(
         state.loading && trail == null -> {
             Column(Modifier.fillMaxSize()) {
                 DetailBackBar(title = "Trilho", onBack = onBack)
-                LoadingPane("A abrir o trilho…")
+                LoadingPane(message = "A abrir o trilho…")
             }
         }
 
@@ -838,7 +839,7 @@ private fun RatingSheet(
     onSubmit: (Int, Boolean, String, String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var stars by remember { mutableStateOf(initialStars) }
+    var stars by remember { mutableIntStateOf(initialStars) }
     var liked by remember { mutableStateOf(initialLiked) }
     var review by remember { mutableStateOf(initialReview) }
     var improvement by remember { mutableStateOf(initialImprovement) }

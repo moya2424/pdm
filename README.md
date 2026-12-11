@@ -77,7 +77,7 @@ The seeded data contains these accounts (also bundled in `app/src/main/assets/se
 
 ## Prerequisites
 
-- Android Studio 2026.1 or newer (the project was built with AGP 9.4.1 / Gradle 9.6.0).
+- Android Studio 2026.1 or newer (the project was built with AGP 9.4.1 / Gradle 9.9.4 / Kotlin 2.5.0).
 - Android SDK **37** and an emulator or device with **API 26+**.
 - The JDK bundled with Android Studio (`/Applications/Android Studio.app/Contents/jbr/Contents/Home`)
   or any JDK 17+. The app is compiled for Java 11 (`sourceCompatibility`/`jvmTarget` 11).

@@ -112,8 +112,8 @@ fun ImageFallback(modifier: Modifier = Modifier) {
 @Composable
 fun Avatar(
     user: User?,
-    size: Dp = 44.dp,
     modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
 ) {
     val scheme = MaterialTheme.colorScheme
     val palette = listOf(
