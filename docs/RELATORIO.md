@@ -8,7 +8,7 @@
 | **Ano letivo** | 2026/2027 |
 | **Autores** | 202403407 — Matilde Pinho Alves |
 | | 202206935 — Gonçalo José de Matos Mota |
-| | ____________ — ________________________________ |
+| | 202408506 — Daniel André Soares Ferreira |
 | **Repositório** | <https://github.com/moya2424/pdm> |
 | **Data** | 11 de dezembro de 2026 |
 <!-- /capa -->
