@@ -886,20 +886,62 @@ pontos. O centro inicial é Portugal continental (39,69; −8,13).
 - **`TrailNotifier`:** canal `traillink_activity` (importância por omissão), estilo `BigText`,
   categoria social; tocar abre a aplicação no ecrã de notificações.
 
-### 6.6 Permissões em runtime e degradação
+### 6.6 Permissões, sensores e privacidade
+
+O manifesto declara oito permissões. Nenhuma permissão perigosa é pedida no arranque: cada uma é
+pedida no momento em que a função é usada e, se já tiver sido concedida, a função corre de
+imediato.
 
 | Permissão | Tipo | Onde é pedida | Se for negada |
 |---|---|---|---|
-| `INTERNET`, `ACCESS_NETWORK_STATE` | normal | instalação | — |
-| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | runtime | “Perto de mim” (Explorar); localizar, adicionar posição e gravar (Criar trilho) | Explorar mostra “Sem permissão de localização não consigo mostrar trilhos perto de ti.”; em Criar trilho o percurso pode ser marcado tocando no mapa. |
-| `CAMERA` | runtime | ao escolher “câmara” em Criar trilho/momento | Mensagem a sugerir a galeria (Photo Picker sem permissão). |
-| `POST_NOTIFICATIONS` (Android 13+) | runtime | ao ativar notificações nas Definições | O interruptor fica desligado; a lista de notificações na aplicação continua disponível. |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | normal | instalação | Sem permissão de localização o serviço não arranca e é mostrado o erro. |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | normal | instalação | — (sem rede, a aplicação usa o Room e a outbox) |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | runtime (pedidas em conjunto) | «Perto de mim» (Explorar); «Ponto GPS», «Onde estou» e «Gravar» (Criar trilho) | Explorar mostra “Sem permissão de localização não consigo mostrar trilhos perto de ti.” e não ativa o filtro; em Criar trilho o percurso pode ser marcado tocando no mapa. Basta a localização aproximada para as funções ficarem disponíveis. |
+| `CAMERA` | runtime | ao tocar em «Câmara» em Criar trilho (capa) ou Criar momento | “Sem permissão de câmara. Podes usar a galeria.” — a galeria continua disponível pelo Photo Picker. |
+| `POST_NOTIFICATIONS` (Android 13+) | runtime | ao ligar o interruptor de notificações nas Definições | O interruptor fica desligado e surge “Sem permissão de notificações. Podes ativá-la nas definições do sistema.”; as notificações continuam visíveis no ecrã de notificações da aplicação. |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | normal | instalação; usadas ao tocar em «Gravar» | Sem permissão de localização o serviço não arranca e o ecrã mostra o erro. |
 
-`android.hardware.location.gps` e `android.hardware.camera` são declarados com
-`required="false"`, pelo que a aplicação instala em dispositivos sem estes componentes. Não é
-pedida localização em segundo plano: a gravação continua com o ecrã desligado porque o serviço em
-primeiro plano é iniciado enquanto a aplicação está visível.
+**Hardware utilizado.** A localização vem do `LocationManager` do sistema (fornecedores GPS e
+rede), sem o *Fused Location Provider* dos serviços Google Play; a câmara é usada através do
+contrato `TakePicture`; o estado da ligação vem do `ConnectivityManager`. O código não usa
+`SensorManager`: não há leitura de acelerómetro, giroscópio, bússola, barómetro ou contador de
+passos, e o desnível de um trilho é introduzido pelo utilizador. `android.hardware.location.gps`
+e `android.hardware.camera` são declarados com `required="false"`, pelo que a aplicação instala em
+dispositivos sem estes componentes.
+
+**Privacidade desde a conceção.**
+
+- *Sem localização em segundo plano:* não é declarada `ACCESS_BACKGROUND_LOCATION`. A única recolha
+  contínua é a do serviço em primeiro plano, iniciado pelo utilizador com «Gravar» e interrompido
+  com «Parar» (na notificação ou no ecrã).
+- *Sem permissões de armazenamento:* não são declaradas `READ_EXTERNAL_STORAGE`,
+  `WRITE_EXTERNAL_STORAGE` nem `READ_MEDIA_IMAGES`; o Photo Picker devolve só a imagem escolhida,
+  que é copiada para a cache da aplicação.
+- *Degradação por função:* recusar uma permissão afeta apenas a função correspondente — sem câmara
+  usa-se a galeria, sem localização o trilho é desenhado no mapa e a exploração continua sem o
+  filtro de proximidade, sem notificações do sistema a atividade continua no ecrã da aplicação.
+
+### 6.7 Fluxos principais
+
+1. **Criar e gravar um trilho.** Em *Criar → Novo trilho* o utilizador toca no mapa para marcar o
+   início, pontos intermédios e o fim, acrescenta a posição atual com «Ponto GPS» ou carrega em
+   «Gravar». A distância é calculada em tempo real (`GeoUtils.pathDistanceKm`). Ao publicar, o
+   serviço `trails` grava o trilho, recalcula a distância e notifica os seguidores; o ecrã abre o
+   detalhe do novo trilho.
+2. **Grupo e permissões.** Aderir a um trilho junta o utilizador a `joiners` e à conversa do
+   trilho. O criador, no chat, adiciona membros por `@tag`, remove membros e muda a permissão
+   (Aberto, Amigos, Anúncios); o serviço `chat` valida o criador nestas operações e cada mensagem
+   contra a permissão, e a aplicação desativa a caixa de escrita quando o utilizador não pode
+   publicar.
+3. **Momento com visibilidade.** Em *Criar → Novo momento* escolhem-se o trilho, o tipo, a imagem
+   (câmara ou galeria), a legenda e a visibilidade. O `posts` guarda o momento e só o devolve a quem
+   o pode ver; o feed aplica a mesma regra com os seguidos e os trilhos a que o utilizador aderiu.
+4. **Avaliação e sugestão de melhoria.** No detalhe do trilho o utilizador escolhe 0–5 estrelas,
+   gosto, opinião e “o que podia ser melhor”. O `posts` substitui a avaliação anterior do mesmo
+   utilizador, recalcula o agregado, atualiza o trilho e as estatísticas do criador e notifica-o.
+5. **Sem rede ou com um serviço em baixo.** O ecrã mostra de imediato o conteúdo do Room e tenta
+   atualizá-lo pelo gateway; se falhar, mantém o conteúdo guardado com o aviso “Modo offline”. As
+   escritas suportadas ficam na outbox e são enviadas quando a ligação volta; as restantes mostram
+   uma mensagem em vez de ficarem à espera.
 
 ## 7. Testes, verificação e execução
 

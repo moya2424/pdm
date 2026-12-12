@@ -11,8 +11,9 @@ gateway, orchestrated with **Docker Compose**. The project is the practical assi
 
 - **Application:** hikers, trail leaders and outdoor clubs.
 - **Content:** georeferenced trails and social posts (photos / notes / stories) attached to trails.
-- **Documentation:** [docs/report.md](docs/report.md) maps every assignment requirement to the
-  implementation.
+- **Documentation:** [docs/RELATORIO.md](docs/RELATORIO.md) (PDF:
+  [docs/Relatorio-TrailLink-PDM.pdf](docs/Relatorio-TrailLink-PDM.pdf)) maps every assignment
+  requirement to the implementation.
 
 ## Main features
 
@@ -70,9 +71,9 @@ The seeded data contains these accounts (also bundled in `app/src/main/assets/se
 │       ├── notifications/     8085 — notification feed
 │       └── stats/             8086 — publishing dashboard aggregates
 └── docs/
-    ├── RELATORIO.md           relatório de implementação (pt)
-    ├── report.md              report and requirements mapping
-    └── report-original.md     earlier draft kept for reference
+    ├── RELATORIO.md           relatório final do trabalho prático (pt)
+    ├── Relatorio-TrailLink-PDM.pdf  versão PDF do relatório
+    └── img/                   diagramas SVG usados no relatório
 ```
 
 ## Prerequisites
@@ -238,9 +239,7 @@ it is on, accuracy ≤ 120 m, no jumps over 1 km, 12 m minimum step).
 
 ## Documentation
 
-- [`docs/RELATORIO.md`](docs/RELATORIO.md) — relatório de implementação em português: decisões, trabalho
-  realizado, problemas corrigidos e estado de validação.
-- [`docs/report.md`](docs/report.md) — architecture, data models, REST contracts and the complete
-  requirements mapping for the PDM assignment.
-- [`docs/report-original.md`](docs/report-original.md) — original draft of the report, kept for
-  comparison with the ported implementation.
+- [`docs/RELATORIO.md`](docs/RELATORIO.md) — relatório final em português: requisitos, arquitetura,
+  microserviços e endpoints REST, módulos MVVM, modelo de dados, offline, interface, hardware,
+  permissões, testes e limitações.
+- [`docs/Relatorio-TrailLink-PDM.pdf`](docs/Relatorio-TrailLink-PDM.pdf) — o mesmo relatório em PDF.
