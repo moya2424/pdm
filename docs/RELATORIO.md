@@ -206,7 +206,7 @@ notificações já mostradas) ficam no DataStore `traillink_prefs`.
 | Cliente — erro do servidor | `4xx` | A mensagem é traduzida por `ApiErrors.userMessage` (por exemplo “Não tens permissão para esta ação.”). |
 | Cliente — sem dados | Primeiro arranque sem rede | `seed.json` popula o Room com 4 utilizadores, 6 trilhos, 5 momentos, grupos e notificações. |
 
-Medido na verificação do backend (secção 7.3): com `notifications` e `stats` parados, `POST
+Medido na verificação do backend (secção 7.2): com `notifications` e `stats` parados, `POST
 /api/trails` respondeu `201` em 31 ms e `GET /api/stats/users/u_ana` respondeu `503` estruturado.
 
 ## 3. Infraestrutura e microserviços
@@ -303,7 +303,7 @@ As respostas usam `publicUser`, que remove `password` e `email`.
 
 **Falhas.** Não depende de outros serviços. Se estiver em baixo, o gateway devolve `503`; a
 aplicação mostra a lista de utilizadores guardada e, sem rede, permite o login local das contas
-de demonstração (secção 5.4).
+de demonstração (secção 5.3).
 
 ### 3.5 `trails` (porta 8082)
 
@@ -748,7 +748,7 @@ chaves estrangeiras declaradas.
 | `messages` | `id` | `conversationId` | `pending` |
 | `notifications` | `id` | `userId` | `read` |
 | `cache_entries` | `key` | — | documentos lidos inteiros: `reviews:*`, `myrating:*`, `lists:*`, `stats:*`, `meta:seeded` |
-| `pending_operations` | `id` (autoincremento) | — | outbox: `type`, `payload`, `localId`, `createdAt`, `attempts`, `lastError` |
+| `pending_operations` | `id` (autoincremento) | — | outbox: `type`, `payload`, `localId`, `createdAt`, `attempts`, `lastError`, `userId` (utilizador que fez a alteração; só as operações dele são reenviadas) |
 | `id_mappings` | `localId` | — | id local → id do servidor |
 
 Os DAO (`UserDao`, `TrailDao`, `PostDao`, `CommentDao`, `ConversationDao`, `NotificationDao`,
@@ -827,7 +827,7 @@ acrescentados offline a listas existentes.
 | Enviar mensagem numa conversa guardada | Adicionar/remover membros e mudar permissões |
 | Seguir/deixar de seguir; marcar notificações como lidas | Login de contas que não estão na semente |
 | Criar listas e adicionar trilhos | — |
-| Login das contas de demonstração (secção 8) | — |
+| Login das contas de demonstração (secção 7.5) | — |
 
 ## 6. Interface, hardware móvel e permissões
 
@@ -971,30 +971,35 @@ dispositivos sem estes componentes.
 
 ### 7.1 Testes unitários da aplicação
 
-Existem **55 testes em 12 classes** em `app/src/test/java/pt/traillink/app/`. Os testes de Room
-correm com Robolectric (`@Config(sdk = [35])`) e uma base de dados em memória; os restantes são
-JUnit puro com `kotlinx-coroutines-test`.
+Existem **67 testes em 13 classes** em `app/src/test/java/pt/traillink/app/`: **66 testes unitários
+em 12 classes**, que correm sempre, e **1 teste de contrato** (`BackendContractTest`), opcional,
+que só corre quando a variável de ambiente `TRAILLINK_BACKEND_URL` aponta para um *gateway* em
+execução. Os testes de Room correm com Robolectric (`@Config(sdk = [35])`) e uma base de dados em
+memória; os restantes são JUnit puro com `kotlinx-coroutines-test`.
 
 | Classe | Testes | O que valida |
 |---|---|---|
 | `domain/GeoUtilsTest` | 6 | Haversine Lisboa–Porto, distância nula, soma de segmentos com arredondamento, menos de 2 pontos, distância ao início, sem pontos. |
 | `domain/VisibilityTest` | 5 | Visitante só vê públicos; autor vê sempre; seguidores; grupo; público para qualquer sessão. |
 | `domain/TrailQueryEngineTest` | 6 | Texto em nome/zona/descrição sem distinção de maiúsculas; categoria + zona; raio; ordenação por data, avaliação, visualizações e gostos; consulta vazia. |
-| `domain/RouteFilterTest` | 4 | Primeiro ponto, salto > 1 km, passo < 12 m, limite de precisão de 120 m. |
-| `data/hardware/RouteRecorderTest` | 2 | Percurso ruidoso filtrado; pontos iniciais mantidos e posições ignoradas depois de parar. |
+| `domain/RouteFilterTest` | 6 | Primeiro ponto; salto > 1 km rejeitado; passo < 12 m só move o marcador; salto longo aceite quando houve tempo para o percorrer; reancoragem após várias posições distantes seguidas; limite de precisão de 120 m. |
+| `data/hardware/RouteRecorderTest` | 4 | Percurso ruidoso filtrado; gravação que não bloqueia após uma longa perda de sinal; pontos desenhados à mão, longe, não bloqueiam o GPS; pontos iniciais mantidos e posições ignoradas depois de parar. |
 | `ui/explore/ExploreUiStateTest` | 4 | “Para ti” vazio para visitantes e durante pesquisa/filtros; ordem interesses > seguidos > avaliação; máximo de 5. |
 | `ui/profile/ProfileUiStateTest` | 4 | Painel recorre aos conteúdos quando `stats` está vazio; prefere agregados; zeros; `isSelf`/`isFollowing`. |
 | `data/remote/ApiResponseTest` | 3 | Contratos JSON de `follow`, `share` (campos extra ignorados) e `/health`. |
 | `data/sync/IdRemapperTest` | 3 | Substitui só valores JSON completos; vários mapeamentos; deteção de ids locais. |
-| `data/sync/OutboxProcessorTest` | 4 | Ordem e reescrita de ids; paragem em erro de rede; 5xx mantidas e 4xx descartadas; operações acrescentadas durante o reenvio. |
+| `data/sync/OutboxProcessorTest` | 6 | Ordem e reescrita de ids; paragem em erro de rede; 5xx mantidas e 4xx descartadas; sessão expirada mantém a fila; operação cujo objeto já foi criado não é reenviada; operações acrescentadas durante o reenvio. |
 | `data/local/CacheStoreRoomTest` | 5 | Semente uma só vez; atualização que mantém linhas offline; mensagens pendentes; remapeamento; reenvio pelo Room com momento dependente de trilho local. |
-| `data/repository/OfflinePersistenceRepositoryTest` | 9 | Trilho criado online legível offline; momento offline enfileirado e remapeado; listas criadas/alteradas offline mantidas e reescritas; lista rejeitada removida; *follow* e marcação de lida não desfeitos por atualizações; grupo local de trilho criado offline; adesão offline atualiza o grupo. |
+| `data/repository/OfflinePersistenceRepositoryTest` | 14 | Trilho criado online legível offline; momento offline enfileirado e remapeado; listas criadas/alteradas offline mantidas e reescritas; lista rejeitada removida; *follow* e marcação de lida não desfeitos por atualizações; grupo local de trilho criado offline; adesão offline atualiza o grupo; alterações em fila pertencem ao utilizador que as fez; criações enviadas com o id local como `Idempotency-Key`; sessão expirada mantém a fila; comentário sobre momento só local aguarda o momento; login offline só para contas que já entraram no dispositivo. |
+| `data/remote/BackendContractTest` | 1 (opcional) | Fluxo ponta a ponta da aplicação contra um *gateway* real (só corre com `TRAILLINK_BACKEND_URL`). |
 
 Os testes correm com:
 
 ```bash
 ./gradlew :app:testDebugUnitTest
 ./gradlew testDebugUnitTest lintDebug      # testes + lint
+./gradlew testDebugUnitTest lintDebug assembleDebug   # testes + lint + APK
+TRAILLINK_BACKEND_URL=http://localhost:8080/ ./gradlew :app:testDebugUnitTest   # inclui o teste de contrato
 ```
 
 Requerem o Android SDK 37 e o JDK do Android Studio; a primeira execução dos testes Robolectric
@@ -1002,9 +1007,30 @@ transfere o `android-all` da API 35. O *lint* desativa apenas a verificação
 `AndroidGradlePluginVersion`, porque o AGP é mantido em 9.4.1 para sincronizar no Android Studio
 utilizado.
 
+**Resultado.** O conjunto foi verificado a 12 de dezembro de 2026 sobre a versão atual de `main`
+com `./gradlew testDebugUnitTest lintDebug assembleDebug`, que terminou com `BUILD SUCCESSFUL`: os
+testes unitários, o *lint* e a compilação do APK de *debug* passaram sem erros.
+
 ### 7.2 Verificação do backend
 
-Os sete serviços foram executados localmente com Node.js (`tsx src/index.ts`, `DATA_FILE` numa
+**Verificação automática.** O backend tem uma suite de testes de ponta a ponta em
+`backend/tests/e2e.test.ts`. Cada execução arranca os sete serviços em portas livres, com
+ficheiros de dados temporários, e exercita-os através do *gateway*. A 12 de dezembro de 2026, a
+partir da pasta `backend/`, foram executados:
+
+```bash
+npm run typecheck     # tsc --noEmit nos 7 serviços: sem erros
+npm test              # tsx --test tests/*.test.ts: 17 testes, 17 aprovados, 0 falhas
+```
+
+| Suite | Testes | O que valida |
+|---|---|---|
+| Autenticação | 4 | Token assinado (um token forjado é rejeitado); palavra-passe errada e utilizador sem distinção de maiúsculas, sem devolver a palavra-passe; validação do registo e nomes duplicados; pesquisa de utilizadores por lista de ids. |
+| Grupos de conversa | 7 | Mensagens só para membros com sessão; permissão escolhida ao criar o trilho; membro removido não volta a entrar; `@tag` vem do token; grupo de trilho inexistente não é criado; “Amigos” só aceita quem o criador segue; alterar a permissão do grupo atualiza o trilho. |
+| Endpoints internos | 2 | Inacessíveis através do *gateway*, mesmo com o cabeçalho interno; continuam a funcionar entre serviços. |
+| Momentos, trilhos e validação | 4 | Criações idempotentes com `Idempotency-Key`; trilhos e momentos inválidos rejeitados; visibilidade de um momento; visualizações contadas uma vez por pessoa e nunca para o criador. |
+
+**Verificação manual.** Os sete serviços foram executados localmente com Node.js (`tsx src/index.ts`, `DATA_FILE` numa
 pasta temporária) e exercitados através do gateway com `curl`, a 11 de dezembro de 2026, sobre a
 versão atual de `main`:
 
