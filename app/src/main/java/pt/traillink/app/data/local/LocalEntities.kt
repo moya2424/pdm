@@ -97,6 +97,12 @@ data class PendingOperationEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val attempts: Int = 0,
     val lastError: String? = null,
+    /**
+     * Who made the change. Only that user's operations are replayed, so a change made
+     * by one account is never sent with another account's token after a logout.
+     * Null for rows queued before database version 3.
+     */
+    val userId: String? = null,
 )
 
 /** Local id -> server id, kept so screens holding an old local id still resolve. */

@@ -170,7 +170,7 @@ fun ChatScreen(
 
             state.loading -> LoadingPane(message = "A abrir a conversa…")
             state.error != null && state.conversation == null -> ErrorPane(
-                message = state.error!!,
+                message = state.error.orEmpty(),
                 onRetry = { viewModel.load() },
             )
 
@@ -281,10 +281,11 @@ fun ChatScreen(
         }
     }
 
-    if (membersOpen && state.conversation != null) {
+    val openConversation = state.conversation
+    if (membersOpen && openConversation != null) {
         MembersSheet(
-            conversation = state.conversation!!,
-            members = state.conversation!!.members,
+            conversation = openConversation,
+            members = openConversation.members,
             users = state.users,
             creator = state.isCreator,
             currentUserId = state.currentUser?.id,

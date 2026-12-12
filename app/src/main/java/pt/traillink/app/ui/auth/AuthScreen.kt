@@ -371,7 +371,7 @@ fun AuthScreen(
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text(
-                            state.error!!,
+                            state.error.orEmpty(),
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -424,7 +424,7 @@ fun AuthScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Palavras-passe: ana123 / joao123 · também funcionam offline (cache local).",
+                        "Palavras-passe: ana123 / joao123 · sem rede, só depois de entrares uma vez com ligação.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

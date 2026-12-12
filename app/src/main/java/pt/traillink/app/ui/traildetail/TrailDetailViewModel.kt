@@ -56,6 +56,8 @@ class TrailDetailViewModel(
 
     init {
         load(initial = true)
+        // Reload when changes made offline reach the server.
+        viewModelScope.launch { repository.syncEvents.collect { load() } }
     }
 
     /** Called by the screen when the session changes (e.g. after signing in from here). */
@@ -91,7 +93,6 @@ class TrailDetailViewModel(
             val trail = (trailResult as LoadResult.Success).data
 
             coroutineScope {
-                val usersDeferred = async { repository.getUsers() }
                 val reviewsDeferred = async {
                     repository.getReviews(TargetType.TRAIL, trailId)
                 }
@@ -101,7 +102,6 @@ class TrailDetailViewModel(
                 val postsDeferred = async { repository.getPosts(trailId) }
                 val creatorDeferred = async { repository.getUser(trail.creatorId) }
 
-                val users = (usersDeferred.await() as? LoadResult.Success)?.data.orEmpty()
                 val reviews = (reviewsDeferred.await() as? LoadResult.Success)?.data
                     ?: ReviewSummary()
                 val myRating = when (val result = myRatingDeferred.await()) {
@@ -110,6 +110,10 @@ class TrailDetailViewModel(
                 }
                 val postsResult = postsDeferred.await()
                 val posts = (postsResult as? LoadResult.Success)?.data.orEmpty()
+                // Only the people shown on this screen, not every account.
+                val userIds = trail.joiners + posts.map { post -> post.authorId } +
+                    reviews.reviews.map { review -> review.userId } + trail.creatorId
+                val users = (repository.getUsersByIds(userIds) as? LoadResult.Success)?.data.orEmpty()
                 val creator = (creatorDeferred.await() as? LoadResult.Success)?.data
                     ?: users.firstOrNull { it.id == trail.creatorId }
 

@@ -25,7 +25,12 @@ class OutboxSyncWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? TrailLinkApplication ?: return Result.failure()
         val report = app.container.repository.syncPendingOperations()
-        return if (report.interrupted) Result.retry() else Result.success()
+        return when {
+            // Waiting for a new login: the queue is replayed again after signing in.
+            report.authRequired -> Result.success()
+            report.interrupted -> Result.retry()
+            else -> Result.success()
+        }
     }
 
     companion object {

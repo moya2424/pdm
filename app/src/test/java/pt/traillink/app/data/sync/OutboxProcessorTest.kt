@@ -133,6 +133,39 @@ class OutboxProcessorTest {
     }
 
     @Test
+    fun `an expired session stops the replay and keeps the queue`() = runTest {
+        assertTrue(OutboxProcessor.isAuthError(http(401)))
+        assertFalse(OutboxProcessor.isRetryable(http(401)))
+
+        val store = FakeStore()
+        val processor = OutboxProcessor(store, json)
+        processor.enqueue(OutboxOperation.Follow("u_joao", unfollow = false))
+
+        val report = processor.flush { throw http(401) }
+
+        assertTrue(report.authRequired)
+        assertTrue(report.interrupted)
+        assertEquals(1, store.rows.size)
+        assertTrue(store.rejected.isEmpty())
+    }
+
+    @Test
+    fun `an operation whose object was already created is not sent again`() = runTest {
+        val store = FakeStore()
+        val processor = OutboxProcessor(store, json)
+        processor.enqueue(OutboxOperation.CreateTrail("local_trail_9", trailRequest))
+        // The app stopped after the server answered but before the row was removed.
+        store.mapping["local_trail_9"] = "t_900"
+
+        val sent = mutableListOf<OutboxOperation>()
+        val report = processor.flush { op -> sent += op; "t_duplicate" }
+
+        assertTrue(sent.isEmpty())
+        assertEquals(1, report.sent)
+        assertTrue(store.rows.isEmpty())
+    }
+
+    @Test
     fun `operations queued during the replay are also sent`() = runTest {
         val store = FakeStore()
         val processor = OutboxProcessor(store, json)

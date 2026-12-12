@@ -212,7 +212,7 @@ fun NotificationsScreen(
             )
             state.loading -> LoadingPane(message = "A ver o que há de novo…")
             state.error != null && state.notifications.isEmpty() -> ErrorPane(
-                state.error!!,
+                state.error.orEmpty(),
                 onRetry = { viewModel.load() },
             )
             state.notifications.isEmpty() -> EmptyPane(

@@ -91,6 +91,8 @@ class ExploreViewModel(
 
     init {
         refresh(initial = true)
+        // Reload when changes made offline reach the server.
+        viewModelScope.launch { repository.syncEvents.collect { refresh() } }
     }
 
     fun refresh(initial: Boolean = false) {

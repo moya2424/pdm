@@ -1,13 +1,17 @@
 import express from 'express';
 import cors from 'cors';
-import { load, save } from './store';
+import { authUser, hashPassword, signToken, uid, verifyPassword } from '../../shared/auth';
+import { newId } from '../../shared/ids';
+import { load, save } from '../../shared/store';
 
 interface User {
   id: string;
   username: string;
   tag: string;
   email: string;
+  /** Plain demo password from the seed; replaced by passwordHash when the store is loaded. */
   password?: string;
+  passwordHash?: string;
   description: string;
   avatarUrl?: string;
   interests: string[];
@@ -48,56 +52,93 @@ const seed: User[] = [
 ];
 
 const db = load({ users: seed });
+
+// Seed passwords (and stores written by older versions) are hashed on load, so no
+// plain-text password stays on disk.
+let migrated = false;
+for (const user of db.users) {
+  if (user.password !== undefined) {
+    if (!user.passwordHash) user.passwordHash = hashPassword(user.password);
+    delete user.password;
+    migrated = true;
+  }
+}
+if (migrated) save(db);
+
 const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Used by the Docker healthcheck (declared first so no other route shadows it).
+app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'users' }));
+
+const USERNAME = /^[A-Za-z0-9_.]{3,30}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const publicUser = (u: User) => {
-  const { password: _p, email: _e, ...rest } = u as User & { password?: string };
+  const { password: _p, passwordHash: _h, email: _e, ...rest } = u;
   return rest;
 };
 
-function uid(req: express.Request): string | null {
-  const h = req.headers.authorization || '';
-  if (!h.startsWith('Bearer ')) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(h.slice(7), 'base64url').toString());
-    return payload.id ?? null;
-  } catch {
-    return null;
-  }
-}
-
-const newId = () => 'u_' + Math.random().toString(36).slice(2, 8);
+const findByUsername = (username: string) =>
+  db.users.find((u) => u.username.toLowerCase() === username.toLowerCase());
 
 app.post('/register', (req, res) => {
   const { username, email, password, description } = req.body || {};
-  if (!username || !email || !password) {
+  if (typeof username !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'username, email and password required' });
   }
-  if (db.users.some((u) => u.username === username)) {
-    return res.status(409).json({ error: 'username already taken' });
+  if (!USERNAME.test(username)) {
+    return res.status(400).json({ error: 'username must have 3-30 letters, digits, "_" or "."' });
   }
+  if (!EMAIL.test(email) || email.length > 200) return res.status(400).json({ error: 'invalid email' });
+  if (password.length < 6 || password.length > 200) {
+    return res.status(400).json({ error: 'password must have at least 6 characters' });
+  }
+  if (description !== undefined && (typeof description !== 'string' || description.length > 500)) {
+    return res.status(400).json({ error: 'description too long' });
+  }
+  if (findByUsername(username)) return res.status(409).json({ error: 'username already taken' });
+
   const user: User = {
-    id: newId(), username, tag: '@' + username, email, password,
+    id: newId('u'), username, tag: '@' + username, email, passwordHash: hashPassword(password),
     description: description || '', interests: [], followers: [], following: [],
     createdAt: new Date().toISOString(),
   };
   db.users.push(user);
   save(db);
-  const token = Buffer.from(JSON.stringify({ id: user.id, username: user.username })).toString('base64url');
-  res.status(201).json({ token, user: publicUser(user) });
+  res.status(201).json({ token: signToken(user), user: publicUser(user) });
 });
 
 app.post('/login', (req, res) => {
   const { username, password } = req.body || {};
-  const user = db.users.find((u) => u.username === username && u.password === password);
-  if (!user) return res.status(401).json({ error: 'invalid credentials' });
-  const token = Buffer.from(JSON.stringify({ id: user.id, username: user.username })).toString('base64url');
-  res.json({ token, user: publicUser(user) });
+  if (typeof username !== 'string' || typeof password !== 'string') {
+    return res.status(401).json({ error: 'invalid credentials' });
+  }
+  const user = findByUsername(username.trim());
+  if (!user || !verifyPassword(password, user.passwordHash)) {
+    return res.status(401).json({ error: 'invalid credentials' });
+  }
+  res.json({ token: signToken(user), user: publicUser(user) });
+});
+
+/** Who the token belongs to (used by the app to check that a stored session is still valid). */
+app.get('/me', (req, res) => {
+  const claims = authUser(req);
+  const user = claims && db.users.find((u) => u.id === claims.id);
+  if (!user) return res.status(401).json({ error: 'authentication required' });
+  res.json(publicUser(user));
 });
 
 app.get('/', (req, res) => {
+  const ids = String(req.query.ids || '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (ids.length) {
+    const wanted = new Set(ids.slice(0, 200));
+    return res.json(db.users.filter((u) => wanted.has(u.id)).map(publicUser));
+  }
   const q = String(req.query.q || '').toLowerCase();
   const users = q
     ? db.users.filter(
@@ -118,22 +159,40 @@ app.get('/:id', (req, res) => {
 
 app.put('/:id', (req, res) => {
   const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const user = db.users.find((u) => u.id === req.params.id);
   if (!user) return res.status(404).json({ error: 'user not found' });
   if (me !== user.id) return res.status(403).json({ error: 'forbidden' });
-  if (req.body.description !== undefined) user.description = req.body.description;
-  if (req.body.interests !== undefined) user.interests = req.body.interests;
+  const { description, interests } = req.body || {};
+  if (description !== undefined) {
+    if (typeof description !== 'string' || description.length > 500) {
+      return res.status(400).json({ error: 'description must be a text up to 500 characters' });
+    }
+    user.description = description;
+  }
+  if (interests !== undefined) {
+    if (
+      !Array.isArray(interests) ||
+      interests.length > 20 ||
+      interests.some((i) => typeof i !== 'string' || i.length > 40)
+    ) {
+      return res.status(400).json({ error: 'interests must be up to 20 short texts' });
+    }
+    user.interests = interests.map((i: string) => i.trim()).filter(Boolean);
+  }
   save(db);
   res.json(publicUser(user));
 });
 
 app.post('/:id/follow', (req, res) => {
   const me = uid(req);
-  const target = db.users.find((u) => u.id === req.params.id);
-  if (!me || !target) return res.status(404).json({ error: 'not found' });
-  if (me === target.id) return res.status(400).json({ error: 'cannot follow yourself' });
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const follower = db.users.find((u) => u.id === me);
-  if (follower && !follower.following.includes(target.id)) follower.following.push(target.id);
+  const target = db.users.find((u) => u.id === req.params.id);
+  if (!follower) return res.status(401).json({ error: 'authentication required' });
+  if (!target) return res.status(404).json({ error: 'user not found' });
+  if (me === target.id) return res.status(400).json({ error: 'cannot follow yourself' });
+  if (!follower.following.includes(target.id)) follower.following.push(target.id);
   if (!target.followers.includes(me)) target.followers.push(me);
   save(db);
   res.json({ ok: true });
@@ -141,10 +200,12 @@ app.post('/:id/follow', (req, res) => {
 
 app.post('/:id/unfollow', (req, res) => {
   const me = uid(req);
-  const target = db.users.find((u) => u.id === req.params.id);
-  if (!me || !target) return res.status(404).json({ error: 'not found' });
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const follower = db.users.find((u) => u.id === me);
-  if (follower) follower.following = follower.following.filter((x) => x !== target.id);
+  const target = db.users.find((u) => u.id === req.params.id);
+  if (!follower) return res.status(401).json({ error: 'authentication required' });
+  if (!target) return res.status(404).json({ error: 'user not found' });
+  follower.following = follower.following.filter((x) => x !== target.id);
   target.followers = target.followers.filter((x) => x !== me);
   save(db);
   res.json({ ok: true });

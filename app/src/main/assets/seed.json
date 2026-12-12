@@ -18,7 +18,6 @@
         "u_club"
       ],
       "createdAt": "2026-09-01T09:00:00Z",
-      "password": "ana123",
       "avatarUrl": "https://picsum.photos/seed/traillink-ana/200/200"
     },
     {
@@ -38,7 +37,6 @@
         "u_club"
       ],
       "createdAt": "2026-09-05T09:00:00Z",
-      "password": "joao123",
       "avatarUrl": "https://picsum.photos/seed/traillink-joao/200/200"
     },
     {
@@ -57,7 +55,6 @@
       ],
       "following": [],
       "createdAt": "2026-08-15T09:00:00Z",
-      "password": "club123",
       "avatarUrl": "https://picsum.photos/seed/traillink-club/200/200"
     },
     {
@@ -78,7 +75,6 @@
         "u_joao"
       ],
       "createdAt": "2026-09-18T09:00:00Z",
-      "password": "ines123",
       "avatarUrl": "https://picsum.photos/seed/traillink-ines/200/200"
     }
   ],

@@ -199,7 +199,7 @@ fun ProfileScreen(
         when {
             state.loading && profile == null -> item { LoadingPane(message = "A abrir o perfil…") }
             state.error != null && profile == null -> {
-                item { ErrorPane(state.error!!, onRetry = { viewModel.load() }) }
+                item { ErrorPane(state.error.orEmpty(), onRetry = { viewModel.load() }) }
             }
             profile != null -> {
                 item {

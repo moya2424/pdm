@@ -201,7 +201,7 @@ fun ExploreScreen(
         when {
             state.loading -> item { LoadingPane(message = "A procurar caminhos…") }
             state.error != null && state.trails.isEmpty() && state.mode == ExploreMode.TRAILS ->
-                item { ErrorPane(state.error!!, onRetry = { viewModel.refresh() }) }
+                item { ErrorPane(state.error.orEmpty(), onRetry = { viewModel.refresh() }) }
 
             state.mode == ExploreMode.PEOPLE -> {
                 item {
@@ -297,7 +297,7 @@ fun ExploreScreen(
                     SectionHeader(
                         title = when {
                             state.nearMe -> "Perto de ti"
-                            state.category != null -> "Trilhos de ${state.category!!.label.lowercase()}"
+                            state.category != null -> "Trilhos de ${state.category?.label?.lowercase().orEmpty()}"
                             else -> "Todos os trilhos"
                         },
                         action = "${state.trails.size}",

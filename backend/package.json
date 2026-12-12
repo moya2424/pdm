@@ -1,0 +1,16 @@
+{
+  "name": "trail-link-backend-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-end tests: start the seven services on free ports and exercise them through the gateway.",
+  "scripts": {
+    "install:services": "for s in users trails posts chat notifications stats gateway; do (cd services/$s && npm ci) || exit 1; done",
+    "typecheck": "for s in users trails posts chat notifications stats gateway; do (cd services/$s && npx tsc --noEmit -p .) || exit 1; done",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.10",
+    "tsx": "^4.16.2",
+    "typescript": "^5.5.4"
+  }
+}

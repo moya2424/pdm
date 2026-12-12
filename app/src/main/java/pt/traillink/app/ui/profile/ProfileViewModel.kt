@@ -68,6 +68,8 @@ class ProfileViewModel(
 
     init {
         load()
+        // Reload when changes made offline reach the server.
+        viewModelScope.launch { repository.syncEvents.collect { load() } }
     }
 
     fun load() {

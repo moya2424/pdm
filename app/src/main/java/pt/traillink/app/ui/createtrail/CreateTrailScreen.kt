@@ -609,7 +609,7 @@ fun CreateTrailScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        state.error!!,
+                        state.error.orEmpty(),
                         modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,

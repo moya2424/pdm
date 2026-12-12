@@ -29,7 +29,7 @@ class CacheStoreRoomTest {
     private lateinit var store: CacheStore
 
     private val seed = SeedBundle(
-        users = listOf(User("u_ana", "ana_trails", password = "ana123")),
+        users = listOf(User("u_ana", "ana_trails")),
         trails = listOf(Trail("t_1", "u_ana", "Sintra", "Sintra", createdAt = "2026-01-01")),
         posts = listOf(Post("p_1", "t_1", "u_ana", createdAt = "2026-01-02")),
         conversations = listOf(

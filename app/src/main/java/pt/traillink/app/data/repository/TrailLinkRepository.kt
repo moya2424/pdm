@@ -1,7 +1,12 @@
 package pt.traillink.app.data.repository
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
@@ -11,6 +16,7 @@ import pt.traillink.app.data.local.CacheKeys
 import pt.traillink.app.data.local.CacheStore
 import pt.traillink.app.data.local.LocalIds
 import pt.traillink.app.data.local.LocalKind
+import pt.traillink.app.data.local.OfflineCredentials
 import pt.traillink.app.data.local.OutboxDao
 import pt.traillink.app.data.remote.ApiErrors
 import pt.traillink.app.data.remote.NetworkMonitor
@@ -25,7 +31,6 @@ import pt.traillink.app.domain.isVisibleTo
 import pt.traillink.app.domain.model.*
 import java.io.IOException
 import java.time.Instant
-import java.util.Base64
 import kotlin.math.round
 
 class TrailLinkRepository(
@@ -47,8 +52,19 @@ class TrailLinkRepository(
     val notificationsEnabled = preferences.notificationsEnabled
     val seenNotificationIds = preferences.seenNotificationIds
 
-    /** Writes made offline that are still waiting to be sent. */
-    val pendingOperationCount: Flow<Int> = outboxDao.observeCount()
+    /** Writes made offline by the signed-in user that are still waiting to be sent. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pendingOperationCount: Flow<Int> = preferences.session.flatMapLatest { session ->
+        outboxDao.observeCountFor(session?.user?.id)
+    }
+
+    private val _syncEvents = MutableSharedFlow<SyncReport>(extraBufferCapacity = 4)
+
+    /**
+     * Emits after queued writes were sent (or refused). Screens reload when it fires,
+     * so content created offline shows its server version without a manual refresh.
+     */
+    val syncEvents: SharedFlow<SyncReport> = _syncEvents.asSharedFlow()
 
     val currentUser: User?
         get() = preferences.session.value?.user
@@ -69,39 +85,55 @@ class TrailLinkRepository(
         if (!networkMonitor.isOnline.value) {
             return localLogin(cleanUsername, password)
                 ?: ActionResult.Error(
-                    "Sem ligação ao servidor. Usa uma das contas de demonstração ou liga-te à rede.",
+                    "Sem ligação ao servidor. Sem rede só podes entrar com uma conta que já usaste " +
+                        "neste dispositivo, com a mesma palavra-passe.",
                 )
         }
         return try {
             val response = api().login(LoginRequest(cleanUsername, password))
-            preferences.saveSession(response.token, response.user)
-            cacheUser(response.user)
+            onSignedIn(response.token, response.user, password)
             ActionResult.Ok(response.user)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (io: IOException) {
-            // The demo remains usable without the backend: seeded accounts can
-            // still preview the social experience against the offline cache.
+            // Server unreachable: accounts that signed in on this device before can
+            // still use the offline cache (see localLogin).
             localLogin(cleanUsername, password)
-                ?: ActionResult.Error("Sem ligação ao servidor. Verifica o endereço nas definições.")
+                ?: ActionResult.Error(
+                    "Sem ligação ao servidor. Verifica o endereço nas definições. " +
+                        "Sem rede só podes entrar com uma conta que já usaste neste dispositivo.",
+                )
         } catch (throwable: Throwable) {
             ActionResult.Error(ApiErrors.userMessage(throwable, json))
         }
     }
 
+    /**
+     * Offline login: only for accounts that signed in online on this device before.
+     * The password is checked against the stored PBKDF2 hash and the signed token
+     * issued by the server at that login is reused (no token is made up locally).
+     */
     private suspend fun localLogin(username: String, password: String): ActionResult<User>? {
-        val users = cache.users()
-        val user = users.firstOrNull {
-            it.username.equals(username, ignoreCase = true) && it.password == password
-        } ?: return null
-        // Build the same unsigned demo token shape the course backend uses so that,
-        // when connectivity returns, the seeded identity keeps working server-side.
-        val payload = """{"id":"${user.id}","username":"${user.username}"}"""
-        val token = Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(payload.toByteArray())
+        val credential = preferences.offlineCredential(username) ?: return null
+        if (!OfflineCredentials.matches(credential, password)) {
+            return ActionResult.Error("Utilizador ou palavra-passe inválidos.")
+        }
+        val token = preferences.tokenOf(credential)
+        if (token == null || OfflineCredentials.isExpired(token, json)) {
+            return ActionResult.Error("A sessão guardada expirou. Liga-te à rede para voltares a entrar.")
+        }
+        val user = cache.user(credential.userId) ?: credential.user
         preferences.saveSession(token, user)
         cacheUser(user)
         return ActionResult.Ok(user)
+    }
+
+    private suspend fun onSignedIn(token: String, user: User, password: String) {
+        preferences.saveSession(token, user)
+        cacheUser(user)
+        runCatching { preferences.rememberOfflineLogin(user, password, token) }
+        // Changes this user queued before (e.g. before the session expired) can go now.
+        if (outboxDao.countFor(user.id) > 0) onOperationQueued()
     }
 
     suspend fun register(
@@ -113,8 +145,7 @@ class TrailLinkRepository(
         val response = api().register(
             RegisterRequest(username.trim(), email.trim(), password, description.trim()),
         )
-        preferences.saveSession(response.token, response.user)
-        cacheUser(response.user)
+        onSignedIn(response.token, response.user, password)
         response.user
     }
 
@@ -172,6 +203,26 @@ class TrailLinkRepository(
             cached = { cache.user(id) },
             remote = {
                 api().getUser(id).also { cacheUser(it) }
+            },
+        )
+    }
+
+    /**
+     * Only the given users (authors of the posts, members of a group...), instead of
+     * downloading every account. Served from the device when all of them are cached
+     * and the network is down.
+     */
+    suspend fun getUsersByIds(ids: Collection<String>): LoadResult<List<User>> {
+        ensureSeeded()
+        val wanted = ids.filter { it.isNotBlank() }.toSet()
+        if (wanted.isEmpty()) return LoadResult.Success(emptyList())
+        return loadFromCacheOrRemote(
+            cached = { cache.users().filter { it.id in wanted } },
+            remote = {
+                val users = wanted.chunked(100).flatMap { chunk -> api().getUsers(ids = chunk.joinToString(",")) }
+                cache.upsertUsers(users)
+                reapplyQueuedLocalEffects()
+                cache.users().filter { it.id in wanted }
             },
         )
     }
@@ -255,9 +306,11 @@ class TrailLinkRepository(
 
     suspend fun createTrail(request: CreateTrailRequest): ActionResult<Trail> {
         val me = currentUser ?: return ActionResult.Error("Inicia sessão para continuar.")
+        // The local id doubles as the idempotency key, online and when replayed.
+        val localId = LocalIds.new(LocalKind.TRAIL)
         return offlineCapable(
             remote = {
-                val trail = api().createTrail(request)
+                val trail = api().createTrail(request, idempotencyKey = localId)
                 cacheTrail(trail)
                 runCatching {
                     val conversation = api().getConversation(trail.id)
@@ -267,7 +320,6 @@ class TrailLinkRepository(
             },
             offline = {
                 // Shown immediately (marked as pending) and sent when the network returns.
-                val localId = LocalIds.new(LocalKind.TRAIL)
                 val trail = Trail(
                     id = localId,
                     creatorId = me.id,
@@ -319,6 +371,7 @@ class TrailLinkRepository(
                 }
                 OutboxOperation.JoinTrail(realId, me.tag) to joined
             },
+            queueOnly = LocalIds.isLocal(realId),
         )
     }
 
@@ -377,14 +430,27 @@ class TrailLinkRepository(
         return LoadResult.Success(visible, postsResult.fromCache)
     }
 
+    /** One post, fetched on its own (the server checks who may see it). */
     suspend fun getPost(id: String): LoadResult<Post> {
+        ensureSeeded()
         val realId = cache.resolveId(id)
-        return when (val result = getVisiblePosts()) {
-            is LoadResult.Error -> result
-            is LoadResult.Success -> result.data.firstOrNull { it.id == realId }?.let {
-                LoadResult.Success(it, result.fromCache)
-            } ?: LoadResult.Error("Este momento não está disponível para ti.")
+        val result = loadFromCacheOrRemote(
+            cached = { visibleCachedPost(realId) },
+            remote = { api().getPost(realId).also { cache.upsertPosts(listOf(it)) } },
+            localOnly = LocalIds.isLocal(realId),
+        )
+        return if (result is LoadResult.Error) {
+            LoadResult.Error("Este momento não está disponível para ti.")
+        } else {
+            result
         }
+    }
+
+    private suspend fun visibleCachedPost(id: String): Post? {
+        val post = cache.posts().firstOrNull { it.id == id } ?: return null
+        val me = currentUser
+        val joinedTrails = cache.trails().filter { me != null && me.id in it.joiners }.map { it.id }.toSet()
+        return post.takeIf { it.isVisibleTo(me?.id, me?.following?.toSet().orEmpty(), joinedTrails) }
     }
 
     suspend fun getUserPosts(authorId: String): LoadResult<List<Post>> {
@@ -400,17 +466,18 @@ class TrailLinkRepository(
 
     suspend fun createPost(request: CreatePostRequest): ActionResult<Post> {
         val me = currentUser ?: return ActionResult.Error("Inicia sessão para continuar.")
+        val localId = LocalIds.new(LocalKind.POST)
+        val trailRequest = request.copy(trailId = cache.resolveId(request.trailId))
         return offlineCapable(
             remote = {
-                val post = api().createPost(request)
+                val post = api().createPost(trailRequest, idempotencyKey = localId)
                 cache.upsertPosts(listOf(post))
                 post
             },
             offline = {
-                val localId = LocalIds.new(LocalKind.POST)
                 val post = Post(
                     id = localId,
-                    trailId = request.trailId,
+                    trailId = trailRequest.trailId,
                     authorId = me.id,
                     type = request.type,
                     imageUrl = request.imageUrl,
@@ -419,8 +486,9 @@ class TrailLinkRepository(
                     visibility = request.visibility,
                 )
                 cache.upsertPosts(listOf(post), pending = true)
-                OutboxOperation.CreatePost(localId, request) to post
+                OutboxOperation.CreatePost(localId, trailRequest) to post
             },
+            queueOnly = LocalIds.isLocal(trailRequest.trailId),
         )
     }
 
@@ -439,18 +507,19 @@ class TrailLinkRepository(
     suspend fun addComment(postId: String, body: String): ActionResult<Comment> {
         val me = currentUser ?: return ActionResult.Error("Inicia sessão para continuar.")
         val realId = cache.resolveId(postId)
+        val localId = LocalIds.new(LocalKind.COMMENT)
         return offlineCapable(
             remote = {
-                val comment = api().addComment(realId, CommentRequest(body.trim()))
+                val comment = api().addComment(realId, CommentRequest(body.trim()), idempotencyKey = localId)
                 cache.addComment(comment)
                 comment
             },
             offline = {
-                val localId = LocalIds.new(LocalKind.COMMENT)
                 val comment = Comment(localId, realId, me.id, body.trim(), Instant.now().toString())
                 cache.addComment(comment, pending = true)
                 OutboxOperation.AddComment(localId, realId, body.trim()) to comment
             },
+            queueOnly = LocalIds.isLocal(realId),
         )
     }
 
@@ -546,6 +615,7 @@ class TrailLinkRepository(
                 val response = applyRateResponse(me, RateResponse(rating, aggregate))
                 OutboxOperation.Rate(request) to response
             },
+            queueOnly = LocalIds.isLocal(request.targetId),
         )
     }
 
@@ -573,20 +643,21 @@ class TrailLinkRepository(
     suspend fun createList(name: String, trailIds: List<String> = emptyList()): ActionResult<FavouriteList> {
         val me = currentUser ?: return ActionResult.Error("Inicia sessão para continuar.")
         val request = CreateListRequest(name.trim(), trailIds.map { cache.resolveId(it) })
+        val localId = LocalIds.new(LocalKind.LIST)
         return offlineCapable(
             remote = {
-                val list = api().createList(request)
+                val list = api().createList(request, idempotencyKey = localId)
                 val existing = readCache(CacheKeys.lists(me.id), listListSerializer).orEmpty()
                 writeCache(CacheKeys.lists(me.id), existing + list, listListSerializer)
                 list
             },
             offline = {
-                val localId = LocalIds.new(LocalKind.LIST)
                 val list = FavouriteList(localId, me.id, request.name, request.trailIds)
                 val existing = readCache(CacheKeys.lists(me.id), listListSerializer).orEmpty()
                 writeCache(CacheKeys.lists(me.id), existing + list, listListSerializer)
                 OutboxOperation.CreateList(localId, request) to list
             },
+            queueOnly = request.trailIds.any(LocalIds::isLocal),
         )
     }
 
@@ -608,6 +679,7 @@ class TrailLinkRepository(
                 )
                 OutboxOperation.AddToList(realListId, realTrailId) to updated
             },
+            queueOnly = LocalIds.isLocal(realListId) || LocalIds.isLocal(realTrailId),
         )
     }
 
@@ -670,19 +742,24 @@ class TrailLinkRepository(
         if (cache.conversationById(conversationId) == null) {
             return ActionResult.Error("Conversa não encontrada.")
         }
+        val localId = LocalIds.new(LocalKind.MESSAGE)
         return offlineCapable(
             remote = {
-                val message = api().sendMessage(conversationId, SendMessageRequest(body.trim()))
+                val message = api().sendMessage(
+                    conversationId,
+                    SendMessageRequest(body.trim()),
+                    idempotencyKey = localId,
+                )
                 cache.addMessage(conversationId, message)
                 requireNotNull(cache.conversationById(conversationId))
             },
             offline = {
-                val localId = LocalIds.new(LocalKind.MESSAGE)
                 val message = Message(localId, me.id, me.tag, body.trim(), Instant.now().toString())
                 cache.addMessage(conversationId, message, pending = true)
                 OutboxOperation.SendMessage(localId, conversationId, body.trim()) to
                     requireNotNull(cache.conversationById(conversationId))
             },
+            queueOnly = LocalIds.isLocal(conversationId),
         )
     }
 
@@ -783,15 +860,20 @@ class TrailLinkRepository(
      * reconnection and before the periodic notification sync.
      */
     suspend fun syncPendingOperations(): SyncReport {
-        if (!networkMonitor.isOnline.value || currentUser == null) {
-            return SyncReport(remaining = outboxDao.count(), interrupted = outboxDao.count() > 0)
+        val me = currentUser
+            ?: return SyncReport(remaining = outboxDao.countFor(null), authRequired = true)
+        if (!networkMonitor.isOnline.value) {
+            val remaining = outboxDao.countFor(me.id)
+            return SyncReport(remaining = remaining, interrupted = remaining > 0)
         }
-        return outbox.flush { operation -> executeQueued(operation) }
+        val report = outbox.flush { operation -> executeQueued(operation) }
+        if (report.sent > 0 || report.rejected > 0) _syncEvents.tryEmit(report)
+        return report
     }
 
     private suspend fun executeQueued(operation: OutboxOperation): String? = when (operation) {
         is OutboxOperation.CreateTrail -> {
-            val trail = api().createTrail(operation.request)
+            val trail = api().createTrail(operation.request, idempotencyKey = operation.localId)
             cacheTrail(trail)
             val localConversation = cache.conversationForTrail(operation.localId)
             val serverConversation = runCatching { api().getConversation(trail.id) }.getOrNull()
@@ -804,14 +886,22 @@ class TrailLinkRepository(
             joinTrailRemote(operation.trailId, operation.tag)
             null
         }
-        is OutboxOperation.CreatePost -> api().createPost(operation.request).also {
+        is OutboxOperation.CreatePost -> api().createPost(operation.request, idempotencyKey = operation.localId).also {
             cache.upsertPosts(listOf(it))
         }.id
-        is OutboxOperation.AddComment -> api().addComment(operation.postId, CommentRequest(operation.body)).also {
+        is OutboxOperation.AddComment -> api().addComment(
+            operation.postId,
+            CommentRequest(operation.body),
+            idempotencyKey = operation.localId,
+        ).also {
             cache.addComment(it)
         }.id
         is OutboxOperation.SendMessage ->
-            api().sendMessage(operation.conversationId, SendMessageRequest(operation.body)).also {
+            api().sendMessage(
+                operation.conversationId,
+                SendMessageRequest(operation.body),
+                idempotencyKey = operation.localId,
+            ).also {
                 cache.addMessage(operation.conversationId, it)
             }.id
         is OutboxOperation.Rate -> {
@@ -829,7 +919,7 @@ class TrailLinkRepository(
             null
         }
         is OutboxOperation.CreateList -> {
-            val list = api().createList(operation.request)
+            val list = api().createList(operation.request, idempotencyKey = operation.localId)
             cache.replaceList(operation.localId, list)
             list.id
         }
@@ -848,8 +938,13 @@ class TrailLinkRepository(
     private suspend fun <T> offlineCapable(
         remote: suspend () -> T,
         offline: suspend () -> Pair<OutboxOperation, T>,
+        /**
+         * True when the write refers to an object that only exists on the device (its
+         * creation is still queued): it must wait in the queue behind that creation.
+         */
+        queueOnly: Boolean = false,
     ): ActionResult<T> {
-        if (networkMonitor.isOnline.value) {
+        if (networkMonitor.isOnline.value && !queueOnly) {
             try {
                 return ActionResult.Ok(remote())
             } catch (cancellation: CancellationException) {
@@ -935,7 +1030,7 @@ class TrailLinkRepository(
     private suspend fun reapplyQueuedLocalEffects() {
         val me = currentUser ?: return
         val mappings = outboxDao.mappings().associate { it.localId to it.serverId }
-        outboxDao.all().forEach { row ->
+        outboxDao.allFor(me.id).forEach { row ->
             val operation = runCatching {
                 json.decodeFromString(
                     OutboxOperation.serializer(),

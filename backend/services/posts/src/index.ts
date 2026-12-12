@@ -1,6 +1,11 @@
 import express from 'express';
 import cors from 'cors';
-import { load, save } from './store';
+import { uid } from '../../shared/auth';
+import { callInternal, fetchJson, ingestEvent, notify } from '../../shared/http';
+import { findIdempotent, idempotencyKey, IdempotencyStore, rememberIdempotent } from '../../shared/idempotency';
+import { newId } from '../../shared/ids';
+import { load, save } from '../../shared/store';
+import { isNonEmptyString, optionalString } from '../../shared/validation';
 
 type Visibility = 'public' | 'followers' | 'group';
 
@@ -120,16 +125,18 @@ const seed = {
   ] as FavouriteList[],
 };
 
-const db = load(seed);
+const db = load<typeof seed & { idempotency?: IdempotencyStore }>(seed);
+db.idempotency ??= {};
+const idempotency = db.idempotency;
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
+// Used by the Docker healthcheck (declared first so no other route shadows it).
+app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'posts' }));
+
 const USERS_URL = process.env.USERS_URL || 'http://localhost:8081';
 const TRAILS_URL = process.env.TRAILS_URL || 'http://localhost:8082';
-const NOTIFICATIONS_URL = process.env.NOTIFICATIONS_URL || 'http://localhost:8085';
-const STATS_URL = process.env.STATS_URL || 'http://localhost:8086';
-const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || 'traillink-internal';
 
 interface PublicProfile {
   id: string;
@@ -144,78 +151,26 @@ interface TrailLookup {
   joiners: string[];
 }
 
-function uid(req: express.Request): string | null {
-  const h = req.headers.authorization || '';
-  if (!h.startsWith('Bearer ')) return null;
-  try {
-    return JSON.parse(Buffer.from(h.slice(7), 'base64url').toString()).id ?? null;
-  } catch {
-    return null;
-  }
-}
-
-const newId = () => 'x_' + Math.random().toString(36).slice(2, 8);
-
 const httpCache = new Map<string, { at: number; value: unknown }>();
 
-async function getJson<T>(url: string): Promise<T | null> {
+const POST_TYPES = ['story', 'photo', 'note'];
+
+/** Cached GET (30 s) used for permission checks; keeps the HTTP status (0 = unreachable). */
+async function cachedFetch<T>(url: string): Promise<{ status: number; data: T | null }> {
   const hit = httpCache.get(url);
-  if (hit && Date.now() - hit.at < 30_000) return hit.value as T;
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
-    if (!response.ok) return null;
-    const value = (await response.json()) as T;
-    httpCache.set(url, { at: Date.now(), value });
-    return value;
-  } catch {
-    return null;
-  }
+  if (hit && Date.now() - hit.at < 30_000) return { status: 200, data: hit.value as T };
+  const result = await fetchJson<T>(url);
+  if (result.data) httpCache.set(url, { at: Date.now(), value: result.data });
+  return result;
 }
 
-const getUser = (id: string) => getJson<PublicProfile>(`${USERS_URL}/${id}`);
-const getTrail = (id: string) => getJson<TrailLookup>(`${TRAILS_URL}/lookup/${id}`);
-
-async function notify(userId: string, type: string, title: string, body: string): Promise<void> {
-  if (!userId) return;
-  try {
-    await fetch(NOTIFICATIONS_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ userId, type, title, body }),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Best-effort side effect.
-  }
-}
-
-async function ingestEvent(userId: string, type: string, extra: Record<string, unknown> = {}): Promise<void> {
-  try {
-    await fetch(`${STATS_URL}/events`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ userId, type, ...extra }),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Best-effort side effect.
-  }
-}
+const getUser = async (id: string) => (await cachedFetch<PublicProfile>(`${USERS_URL}/${id}`)).data;
+const lookupTrail = (id: string) => cachedFetch<TrailLookup>(`${TRAILS_URL}/lookup/${encodeURIComponent(id)}`);
+const getTrail = async (id: string) => (await lookupTrail(id)).data;
 
 async function syncTrailStats(targetId: string, payload: { avgRating: number; ratingCount: number; likes: number }): Promise<void> {
-  try {
-    await fetch(`${TRAILS_URL}/${targetId}/stats`, {
-      method: 'PATCH',
-      headers: {
-        'content-type': 'application/json',
-        'x-traillink-internal': INTERNAL_TOKEN,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // The trails service will catch up on its next rating update.
-  }
+  // Best effort: the trails service catches up on the next rating update.
+  await callInternal(`${TRAILS_URL}/${targetId}/stats`, 'PATCH', payload);
 }
 
 async function canView(post: Post, viewerId: string | null): Promise<boolean> {
@@ -256,6 +211,11 @@ async function rateTarget(
   if (targetType === 'post' && !db.posts.some((p) => p.id === targetId)) {
     return { error: 'post not found', status: 404 as const };
   }
+  if (targetType === 'trail') {
+    const lookup = await lookupTrail(targetId);
+    if (lookup.status === 404) return { error: 'trail not found', status: 404 as const };
+    if (!lookup.data) return { error: 'service_unavailable', status: 503 as const };
+  }
 
   let rating = db.ratings.find(
     (r) => r.targetType === targetType && r.targetId === targetId && r.userId === userId,
@@ -269,7 +229,7 @@ async function rateTarget(
     rating.improvement = improvement;
   } else {
     rating = {
-      id: newId(),
+      id: newId('r'),
       targetType,
       targetId,
       userId,
@@ -352,49 +312,56 @@ app.get('/', async (req, res) => {
 app.post('/', async (req, res) => {
   const me = uid(req);
   if (!me) return res.status(401).json({ error: 'authentication required' });
+
+  const key = idempotencyKey(req);
+  const previousId = findIdempotent(idempotency, me, key);
+  const previous = previousId && db.posts.find((p) => p.id === previousId);
+  if (previous) return res.status(200).json(previous);
+
   const { trailId, type, imageUrl, caption, visibility } = req.body || {};
-  if (!trailId || !type) return res.status(400).json({ error: 'trailId and type required' });
+  if (!isNonEmptyString(trailId, 100) || !POST_TYPES.includes(type)) {
+    return res.status(400).json({ error: 'trailId and a valid type (story, photo, note) required' });
+  }
+  const cleanCaption = optionalString(caption, 2000);
+  const cleanImage = optionalString(imageUrl, 8_000_000);
+  if (cleanCaption === null || cleanImage === null) return res.status(400).json({ error: 'invalid caption or image' });
+  if (type !== 'note' && !cleanImage) return res.status(400).json({ error: 'photos and stories need an image' });
+  if (type === 'note' && !cleanCaption.trim()) return res.status(400).json({ error: 'a note needs text' });
   const mode: Visibility =
     visibility === 'followers' || visibility === 'group' ? visibility : 'public';
 
-  if (mode === 'group') {
-    const trail = await getTrail(trailId);
-    if (trail && !trail.joiners.includes(me)) {
-      return res.status(403).json({ error: 'join the trail group before posting to it' });
-    }
+  const lookup = await lookupTrail(trailId);
+  if (lookup.status === 404) return res.status(400).json({ error: 'trail not found' });
+  if (!lookup.data) return res.status(503).json({ error: 'service_unavailable', service: 'trails' });
+  const trail = lookup.data;
+  if (mode === 'group' && !trail.joiners.includes(me)) {
+    return res.status(403).json({ error: 'join the trail group before posting to it' });
   }
 
   const post: Post = {
-    id: newId(),
+    id: newId('p'),
     trailId,
     authorId: me,
     type,
-    imageUrl: imageUrl || '',
-    caption: caption || '',
+    imageUrl: cleanImage,
+    caption: cleanCaption,
     createdAt: new Date().toISOString(),
     stats: { views: 0, likes: 0 },
     visibility: mode,
   };
   db.posts.push(post);
+  rememberIdempotent(idempotency, me, key, post.id);
   save(db);
   res.status(201).json(post);
 
   void (async () => {
     await ingestEvent(me, 'publish');
     const author = await getUser(me);
-    const trail = await getTrail(trailId);
     const who = author?.tag || 'Alguém';
     await Promise.all(
       (author?.followers || [])
         .filter((followerId) => followerId !== me)
-        .map((followerId) =>
-          notify(
-            followerId,
-            'new_post',
-            `Novo momento de ${who}`,
-            trail ? `${trail.name}` : 'Novo conteúdo no TrailLink',
-          ),
-        ),
+        .map((followerId) => notify(followerId, 'new_post', `Novo momento de ${who}`, trail.name)),
     );
   })();
 });
@@ -409,20 +376,28 @@ app.get('/:id/comments', async (req, res) => {
 app.post('/:id/comments', async (req, res) => {
   const me = uid(req);
   if (!me) return res.status(401).json({ error: 'authentication required' });
-  const { body } = req.body || {};
-  if (!body) return res.status(400).json({ error: 'body required' });
   const post = db.posts.find((p) => p.id === req.params.id);
   if (!post) return res.status(404).json({ error: 'post not found' });
   if (!(await canView(post, me))) return res.status(403).json({ error: 'forbidden' });
 
+  const key = idempotencyKey(req);
+  const previousId = findIdempotent(idempotency, me, key);
+  const previous = previousId && db.comments.find((c) => c.id === previousId);
+  if (previous) return res.status(200).json(previous);
+
+  const { body } = req.body || {};
+  if (typeof body !== 'string' || !body.trim()) return res.status(400).json({ error: 'body required' });
+  if (body.length > 1000) return res.status(400).json({ error: 'comment too long' });
+
   const comment: Comment = {
-    id: newId(),
+    id: newId('c'),
     postId: post.id,
     authorId: me,
-    body,
+    body: body.trim(),
     createdAt: new Date().toISOString(),
   };
   db.comments.push(comment);
+  rememberIdempotent(idempotency, me, key, comment.id);
   save(db);
   void ingestEvent(post.authorId, 'comment');
   if (post.authorId !== me) {
@@ -551,8 +526,17 @@ app.post('/share', async (req, res) => {
   if (!targetType || !targetId || !toUserId) {
     return res.status(400).json({ error: 'targetType, targetId and toUserId required' });
   }
+  if (targetType !== 'trail' && targetType !== 'post') {
+    return res.status(400).json({ error: 'targetType must be trail or post' });
+  }
   if (targetType === 'post' && !db.posts.some((p) => p.id === targetId)) {
     return res.status(404).json({ error: 'post not found' });
+  }
+  if (targetType === 'trail' && (await lookupTrail(String(targetId))).status === 404) {
+    return res.status(404).json({ error: 'trail not found' });
+  }
+  if ((await cachedFetch(`${USERS_URL}/${encodeURIComponent(String(toUserId))}`)).status === 404) {
+    return res.status(404).json({ error: 'user not found' });
   }
   res.json(await shareTarget(me, targetType, targetId, toUserId));
 });
@@ -565,6 +549,9 @@ app.post('/:id/share', async (req, res) => {
   if (!db.posts.some((p) => p.id === req.params.id)) {
     return res.status(404).json({ error: 'post not found' });
   }
+  if ((await cachedFetch(`${USERS_URL}/${encodeURIComponent(String(toUserId))}`)).status === 404) {
+    return res.status(404).json({ error: 'user not found' });
+  }
   res.json(await shareTarget(me, 'post', req.params.id, toUserId));
 });
 
@@ -576,23 +563,43 @@ app.get('/lists', (req, res) => {
 app.post('/lists', (req, res) => {
   const me = uid(req);
   if (!me) return res.status(401).json({ error: 'authentication required' });
+  const key = idempotencyKey(req);
+  const previousId = findIdempotent(idempotency, me, key);
+  const previous = previousId && db.lists.find((l) => l.id === previousId);
+  if (previous) return res.status(200).json(previous);
+
   const { name, trailIds } = req.body || {};
-  if (!name) return res.status(400).json({ error: 'name required' });
-  const list: FavouriteList = { id: newId(), ownerId: me, name, trailIds: trailIds || [] };
+  if (!isNonEmptyString(name, 80)) return res.status(400).json({ error: 'name required (up to 80 characters)' });
+  const ids = trailIds ?? [];
+  if (!Array.isArray(ids) || ids.length > 500 || ids.some((id) => typeof id !== 'string')) {
+    return res.status(400).json({ error: 'trailIds must be a list of ids' });
+  }
+  const list: FavouriteList = { id: newId('f'), ownerId: me, name: name.trim(), trailIds: [...new Set(ids as string[])] };
   db.lists.push(list);
+  rememberIdempotent(idempotency, me, key, list.id);
   save(db);
   res.status(201).json(list);
 });
 
 app.post('/lists/:id/add', (req, res) => {
   const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const list = db.lists.find((l) => l.id === req.params.id);
   if (!list) return res.status(404).json({ error: 'list not found' });
   if (me !== list.ownerId) return res.status(403).json({ error: 'forbidden' });
   const { trailId } = req.body || {};
-  if (trailId && !list.trailIds.includes(trailId)) list.trailIds.push(trailId);
+  if (!isNonEmptyString(trailId, 100)) return res.status(400).json({ error: 'trailId required' });
+  if (!list.trailIds.includes(trailId)) list.trailIds.push(trailId);
   save(db);
   res.json(list);
+});
+
+// Single post (declared last so it does not shadow /lists, /reviews and /rate).
+app.get('/:id', async (req, res) => {
+  const post = db.posts.find((p) => p.id === req.params.id);
+  if (!post) return res.status(404).json({ error: 'post not found' });
+  if (!(await canView(post, uid(req)))) return res.status(403).json({ error: 'forbidden' });
+  res.json(post);
 });
 
 const port = Number(process.env.PORT || 8083);

@@ -52,6 +52,8 @@ class ChatViewModel(
 
     init {
         load()
+        // Reload when changes made offline reach the server.
+        viewModelScope.launch { repository.syncEvents.collect { load() } }
     }
 
     fun load() {
@@ -77,7 +79,9 @@ class ChatViewModel(
             val conversation = (conversationResult as LoadResult.Success).data
             coroutineScope {
                 val trailDeferred = async { repository.getTrail(trailId) }
-                val usersDeferred = async { repository.getUsers() }
+                val userIds = conversation.members.map { member -> member.id } +
+                    conversation.messages.map { message -> message.authorId }
+                val usersDeferred = async { repository.getUsersByIds(userIds) }
                 val trail = (trailDeferred.await() as? LoadResult.Success)?.data
                 val users = (usersDeferred.await() as? LoadResult.Success)?.data.orEmpty()
                 _state.update {

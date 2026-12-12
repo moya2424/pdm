@@ -210,11 +210,21 @@ interface OutboxDao {
     @Query("SELECT * FROM pending_operations ORDER BY id")
     suspend fun all(): List<PendingOperationEntity>
 
+    /** Operations of [userId] (plus rows from before version 3, which have no owner). */
+    @Query("SELECT * FROM pending_operations WHERE userId IS NULL OR userId = :userId ORDER BY id")
+    suspend fun allFor(userId: String?): List<PendingOperationEntity>
+
     @Query("SELECT COUNT(*) FROM pending_operations")
     fun observeCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM pending_operations WHERE userId IS NULL OR userId = :userId")
+    fun observeCountFor(userId: String?): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM pending_operations")
     suspend fun count(): Int
+
+    @Query("SELECT COUNT(*) FROM pending_operations WHERE userId IS NULL OR userId = :userId")
+    suspend fun countFor(userId: String?): Int
 
     @Query("DELETE FROM pending_operations WHERE id = :id")
     suspend fun delete(id: Long)

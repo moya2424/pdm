@@ -253,7 +253,7 @@ fun SaveToListDialog(
                         if (state.error != null) {
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                state.error!!,
+                                state.error.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )

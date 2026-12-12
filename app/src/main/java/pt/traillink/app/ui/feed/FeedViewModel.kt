@@ -96,6 +96,8 @@ class FeedViewModel(private val repository: TrailLinkRepository) : ViewModel() {
 
     init {
         load()
+        // Reload when changes made offline reach the server.
+        viewModelScope.launch { repository.syncEvents.collect { load() } }
     }
 
     fun load() {
@@ -110,13 +112,14 @@ class FeedViewModel(private val repository: TrailLinkRepository) : ViewModel() {
             }
             coroutineScope {
                 val postsDeferred = async { repository.getVisiblePosts() }
-                val usersDeferred = async { repository.getUsers() }
                 val trailsDeferred = async { repository.getAllTrails() }
                 val postsResult = postsDeferred.await()
-                val usersResult = usersDeferred.await()
                 val trailsResult = trailsDeferred.await()
 
-                val users = (usersResult as? LoadResult.Success)?.data.orEmpty()
+                // Only the authors of the posts shown (plus the current user).
+                val authorIds = (postsResult as? LoadResult.Success)?.data.orEmpty().map { post -> post.authorId } +
+                    listOfNotNull(repository.currentUserId())
+                val users = (repository.getUsersByIds(authorIds) as? LoadResult.Success)?.data.orEmpty()
                 val trails = (trailsResult as? LoadResult.Success)?.data.orEmpty()
                 when (postsResult) {
                     is LoadResult.Success -> _state.update {

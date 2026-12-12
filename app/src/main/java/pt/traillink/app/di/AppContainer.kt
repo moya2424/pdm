@@ -42,15 +42,21 @@ class AppContainer(context: Context) {
         appContext,
         TrailLinkDatabase::class.java,
         "traillink_cache.db",
-    ).fallbackToDestructiveMigration(dropAllTables = true).build()
+    )
+        .addMigrations(TrailLinkDatabase.MIGRATION_2_3)
+        .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1)
+        .build()
 
     private val seedProvider = SeedProvider(appContext, json)
 
     private val cacheStore = CacheStore(database, json, seedProvider::load)
 
-    private val outbox = OutboxProcessor(RoomOutboxStore(database.outboxDao(), cacheStore), json)
-
     val preferences = AppPreferences(appContext, json, appScope)
+
+    private val outbox = OutboxProcessor(
+        RoomOutboxStore(database.outboxDao(), cacheStore, currentUserId = preferences::currentUserId),
+        json,
+    )
 
     val networkMonitor = NetworkMonitor(appContext)
 
@@ -79,7 +85,9 @@ class AppContainer(context: Context) {
             networkMonitor.reconnections.collect { OutboxSyncWorker.enqueue(appContext) }
         }
         appScope.launch {
-            if (database.outboxDao().count() > 0) OutboxSyncWorker.enqueue(appContext)
+            if (database.outboxDao().countFor(preferences.currentUserId()) > 0) {
+                OutboxSyncWorker.enqueue(appContext)
+            }
         }
     }
 }

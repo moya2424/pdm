@@ -48,3 +48,7 @@ node_modules/
 
 # Local backups
 *.tgz
+
+# Backend runtime data (created from the seed on first start)
+backend/services/*/data/
+backend/.env

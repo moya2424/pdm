@@ -24,6 +24,7 @@
 6. [Interface, hardware móvel e permissões](#6-interface-hardware-móvel-e-permissões)
 7. [Testes, verificação e execução](#7-testes-verificação-e-execução)
 8. [Limitações conhecidas e trabalho futuro](#8-limitações-conhecidas-e-trabalho-futuro)
+9. [Revisão de segurança e robustez](#9-revisão-de-segurança-e-robustez)
 <!-- /toc -->
 
 ## 1. Resumo e introdução
@@ -188,7 +189,7 @@ Cada alteração chama `save()`, que reescreve o ficheiro completo. No `docker-c
 serviços com dados definem `DATA_FILE=/data/db.json` e montam um volume nomeado em `/data`, pelo
 que os dados sobrevivem a reinícios e à recriação dos contentores.
 
-**Cliente.** A base de dados Room `traillink_cache.db` (versão 2, 10 tabelas) é a fonte de verdade
+**Cliente.** A base de dados Room `traillink_cache.db` (versão 3, 10 tabelas) é a fonte de verdade
 local. As preferências (token, utilizador da sessão, endereço da API, notificações ativas e ids de
 notificações já mostradas) ficam no DataStore `traillink_prefs`.
 
@@ -212,37 +213,49 @@ Medido na verificação do backend (secção 7.3): com `notifications` e `stats`
 
 ### 3.1 Orquestração com Docker Compose
 
-| Serviço | Build | Porta | Variáveis de ambiente | Volume | Depende de |
+| Serviço | Build (contexto / Dockerfile) | Porta no host | Variáveis de ambiente | Volume | Depende de |
 |---|---|---|---|---|---|
-| `gateway` | `./services/gateway` | 8080:8080 | `USERS_URL`, `TRAILS_URL`, `POSTS_URL`, `CHAT_URL`, `NOTIFICATIONS_URL`, `STATS_URL` | — | os seis serviços |
-| `users` | `./services/users` | 8081:8081 | `DATA_FILE` | `users_data:/data` | — |
-| `trails` | `./services/trails` | 8082:8082 | `USERS_URL`, `NOTIFICATIONS_URL`, `STATS_URL`, `INTERNAL_TOKEN`, `DATA_FILE` | `trails_data:/data` | — |
-| `posts` | `./services/posts` | 8083:8083 | `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL`, `STATS_URL`, `INTERNAL_TOKEN`, `DATA_FILE` | `posts_data:/data` | — |
-| `chat` | `./services/chat` | 8084:8084 | `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL`, `DATA_FILE` | `chat_data:/data` | — |
-| `notifications` | `./services/notifications` | 8085:8085 | `DATA_FILE` | `notifications_data:/data` | — |
-| `stats` | `./services/stats` | 8086:8086 | `DATA_FILE` | `stats_data:/data` | — |
+| `gateway` | `./services/gateway` | 8080:8080 | `USERS_URL`, `TRAILS_URL`, `POSTS_URL`, `CHAT_URL`, `NOTIFICATIONS_URL`, `STATS_URL` | — | os seis serviços (`service_healthy`) |
+| `users` | `./services` / `users/Dockerfile` | — (8081 interna) | segredos, `PORT` | `users_data:/data` | — |
+| `trails` | `./services` / `trails/Dockerfile` | — (8082 interna) | segredos, `PORT`, `USERS_URL`, `NOTIFICATIONS_URL`, `STATS_URL` | `trails_data:/data` | — |
+| `posts` | `./services` / `posts/Dockerfile` | — (8083 interna) | segredos, `PORT`, `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL`, `STATS_URL` | `posts_data:/data` | — |
+| `chat` | `./services` / `chat/Dockerfile` | — (8084 interna) | segredos, `PORT`, `USERS_URL`, `TRAILS_URL`, `NOTIFICATIONS_URL` | `chat_data:/data` | — |
+| `notifications` | `./services` / `notifications/Dockerfile` | — (8085 interna) | segredos, `PORT` | `notifications_data:/data` | — |
+| `stats` | `./services` / `stats/Dockerfile` | — (8086 interna) | segredos, `PORT` | `stats_data:/data` | — |
 
-Todos os contentores usam `restart: unless-stopped` e partilham a rede predefinida criada pelo
-Compose, onde se resolvem pelo nome do serviço (`http://users:8081`, …). Cada `Dockerfile` parte
-de `node:20-alpine`, instala dependências, copia `tsconfig.json` e `src/` e arranca com
+“Segredos” são `TOKEN_SECRET` (assina os tokens) e `INTERNAL_TOKEN` (autentica as chamadas entre
+serviços), lidos de `backend/.env` (modelo em `.env.example`), com valores de desenvolvimento por
+omissão. Só o gateway é publicado no host; os restantes serviços só são alcançáveis dentro da
+rede do Compose, onde se resolvem pelo nome (`http://users:8081`, …). Todos os contentores usam
+`restart: unless-stopped`. Os seis serviços são construídos a partir de `./services` para incluir
+o módulo partilhado `services/shared`; cada `Dockerfile` parte de `node:20-alpine`, faz `npm ci`
+(e falha se o `tsx` não ficar instalado), copia `tsconfig.json`, `src/` e `shared/` e arranca com
 `npm start` (`tsx src/index.ts`). Fora do Docker, os endereços predefinidos apontam para
 `localhost:8081`–`8086`.
 
-**Verificação de saúde.** O gateway expõe `GET /health`, que responde
-`{"status":"ok","services":[…]}`; a aplicação tem o contrato correspondente (`HealthResponse`). O
-`docker-compose.yml` não declara `healthcheck` e `depends_on` apenas ordena o arranque.
+**Verificação de saúde.** Cada serviço responde a `GET /health`; o Compose declara um
+`healthcheck` para os seis e o gateway só arranca quando todos estão saudáveis. O gateway expõe
+também `GET /health` (`{"status":"ok","services":[…]}`), com o contrato correspondente na
+aplicação (`HealthResponse`).
 
 ### 3.2 Convenções comuns aos serviços
 
 - Express 4 com `cors()` e `express.json()` (limite de 10 MB em `trails` e `posts`, por causa das
   imagens em *data URL*).
-- **Autenticação:** o token é `base64url(JSON.stringify({ id, username }))`. A função `uid(req)`
-  de cada serviço lê o cabeçalho `Authorization: Bearer …` e devolve o `id` ou `null`.
+- **Autenticação:** o token é `base64url(payload).base64url(HMAC-SHA256(payload))`, com
+  `{ id, username, iat, exp }` no *payload* (`services/shared/auth.ts`). `uid(req)` lê o cabeçalho
+  `Authorization: Bearer …`, verifica assinatura e validade e devolve o `id` ou `null`.
 - **Erros:** corpo `{"error": "<mensagem>"}` com o código HTTP adequado.
-- **Identificadores:** prefixo por tipo seguido de 6 carateres aleatórios — `u_` (utilizadores),
-  `t_` (trilhos), `x_` (momentos, comentários, avaliações, listas, conversas e mensagens), `n_`
-  (notificações).
-- **Chamadas internas:** `fetch` com *timeout* de 2 s e `try/catch` sem propagação.
+- **Identificadores:** prefixo por tipo seguido de 12 carateres hexadecimais aleatórios (48 bits,
+  `crypto.randomBytes`) — `u_`, `t_`, `p_` (momentos), `c_` (comentários), `r_` (avaliações),
+  `f_` (listas), `g_` (conversas), `m_` (mensagens), `n_` (notificações).
+- **Chamadas internas:** `fetch` com *timeout* de 2 s, com o cabeçalho `x-traillink-internal`
+  quando o destino é um endpoint interno; os efeitos secundários (notificações, estatísticas)
+  são *best effort* e não bloqueiam as escritas.
+- **Idempotência:** as criações (trilhos, momentos, comentários, mensagens, listas) aceitam
+  `Idempotency-Key`; repetir o pedido com a mesma chave devolve o objeto criado da primeira vez.
+- **Persistência:** `services/shared/store.ts` (escrita atómica; ficheiro corrompido guardado à
+  parte).
 
 ### 3.3 `gateway` (porta 8080)
 
@@ -473,9 +486,11 @@ visualizações, 126 gostos, média 4,5).
 
 ### 3.10 Autenticação, visibilidade e permissões
 
-**Sessão.** O login e o registo devolvem `{token, user}`. A aplicação guarda ambos no DataStore e
-envia o token em todos os pedidos. Os serviços confiam no `id` do token para identificar o autor
-das escritas.
+**Sessão.** O login e o registo devolvem `{token, user}`. O token tem a forma
+`base64url(payload).base64url(HMAC-SHA256(payload))`, é assinado com `TOKEN_SECRET` (partilhado
+pelos serviços, módulo `services/shared/auth.ts`) e expira ao fim de 30 dias. As palavras-passe
+são guardadas com scrypt e sal. A aplicação guarda o token cifrado com uma chave do Android
+Keystore (`SecureStrings`) e envia-o em todos os pedidos; uma resposta 401 fecha a sessão.
 
 **Visibilidade dos momentos** — aplicada no servidor (`canView`) e repetida no cliente
 (`Post.isVisibleTo`, em `domain/Visibility.kt`):
@@ -490,17 +505,27 @@ das escritas.
 
 | Permissão | Etiqueta na app | Quem publica mensagens | Gestão |
 |---|---|---|---|
-| `open` | Aberto | qualquer membro | só o criador adiciona/remove membros e muda a permissão |
-| `friends` | Amigos | qualquer membro (descrita na app como “pensado para círculos de amigos”) | idem |
+| `open` | Aberto | qualquer membro; qualquer pessoa pode aderir | só o criador adiciona/remove membros e muda a permissão |
+| `friends` | Amigos | qualquer membro; só pode aderir quem o criador segue | idem |
 | `broadcast` | Anúncios | só o membro com `role = creator` | idem |
 
-Abrir o grupo de um trilho exige ter aderido ao trilho; aderir ao trilho na aplicação também
+O trilho (serviço `trails`) é a fonte de verdade da pertença: a conversa nasce com a permissão
+escolhida ao criar o trilho e, quando o criador a muda no grupo, o `chat` atualiza o trilho.
+Abrir o grupo ou ler mensagens exige ter aderido ao trilho; um trilho inexistente dá 404 e um
+serviço em baixo dá 503 (nunca se cria um grupo “órfão”). Um membro removido fica bloqueado no
+trilho e não volta a entrar sozinho, só se o criador o adicionar de novo. A `@tag` de cada membro
+vem sempre do token assinado, nunca do corpo do pedido. Aderir ao trilho na aplicação também
 junta o utilizador à conversa (`joinTrailRemote`). No cliente, `ChatUiState.canPost` aplica a
 mesma regra para esconder a caixa de escrita.
 
 **Outras regras de dono:** só o próprio edita o perfil; só o criador edita um trilho; só o dono
-acrescenta trilhos a uma lista; só o destinatário marca uma notificação como lida; o `PATCH` de
-estatísticas de trilhos exige o cabeçalho interno `x-traillink-internal`.
+acrescenta trilhos a uma lista; só o destinatário marca uma notificação como lida.
+
+**Endpoints internos.** Criar notificações (`POST /notifications`), registar eventos de
+estatísticas (`POST /stats/events`) e os `PATCH`/`POST` internos de `trails` (estatísticas,
+permissão, membros) exigem o cabeçalho `x-traillink-internal` com `INTERNAL_TOKEN`. O gateway
+remove esse cabeçalho de todos os pedidos públicos e o Docker Compose só publica a porta do
+gateway, por isso estes endpoints só são alcançáveis entre serviços.
 
 ## 4. Arquitetura da aplicação Android
 
@@ -558,8 +583,7 @@ pt.traillink.app
 ### 4.3 Contentor de dependências
 
 O `AppContainer` (criado em `TrailLinkApplication.onCreate`) constrói uma única vez:
-`Json` configurado (`ignoreUnknownKeys`, `coerceInputValues`, …), a base de dados Room com
-`fallbackToDestructiveMigration`, `SeedProvider`, `CacheStore`, `OutboxProcessor` com
+`Json` configurado (`ignoreUnknownKeys`, `coerceInputValues`, …), a base de dados Room (migração 2 → 3; a versão 1 é recriada), `SeedProvider`, `CacheStore`, `OutboxProcessor` com
 `RoomOutboxStore`, `AppPreferences`, `NetworkMonitor`, `ApiClient`, `TrailLinkRepository`,
 `ImageStore`, `LocationTracker`, `RouteRecordingController` e `TrailNotifier`, além de um
 `CoroutineScope` da aplicação (`SupervisorJob + Dispatchers.IO`).
@@ -706,7 +730,7 @@ Os modelos de `domain/model/Models.kt` são `@Serializable` e são usados sem co
 
 ![Modelo de dados local](img/modelo-room.svg)
 
-*Figura 3 — Tabelas da base de dados `traillink_cache.db` (versão 2).*
+*Figura 3 — Tabelas da base de dados `traillink_cache.db` (versão 3; `pending_operations` ganhou a coluna `userId`).*
 
 Cada tabela de conteúdo guarda as colunas que são consultadas, filtradas ou remapeadas (ids,
 chaves de relação, datas, `read`, `pending`) e o objeto completo em JSON na coluna `payload`.
@@ -1068,60 +1092,85 @@ exemplo.
 
 ### 8.1 Limitações
 
-1. **Autenticação de demonstração.** O token é um JSON em base64url sem assinatura nem validade,
-   pelo que pode ser forjado; as palavras-passe estão em texto simples no serviço `users` e as das
-   quatro contas de demonstração também em `seed.json` (para o login offline).
-2. **Rotas internas expostas pelo gateway.** `POST /api/notifications` e `POST /api/stats/events`
-   não exigem autenticação; `GET /api/chat/:id/messages` não verifica se quem lê é membro e
-   `POST /api/chat/:id/join` não verifica a adesão ao trilho. O `INTERNAL_TOKEN` tem um valor fixo
-   no código e no Compose.
-3. **Sem verificações de saúde no Compose.** Não há `healthcheck` e `depends_on` não espera que
-   os serviços estejam prontos; só o gateway expõe `/health`.
-4. **Persistência em ficheiro JSON.** Cada escrita reescreve o ficheiro inteiro de forma síncrona,
-   sem transações nem suporte a várias instâncias (uma gravação interrompida pode corromper o
-   documento e levar o serviço a repor a semente); as imagens são guardadas como *data URL* dentro
-   do JSON (pedidos limitados a 10 MB em `trails` e `posts`).
-5. **Permissão “Amigos”.** No servidor tem as mesmas regras de publicação que “Aberto”; a diferença
-   é apenas descritiva.
-6. **Visualizações.** As visualizações de momentos nunca são incrementadas (não há endpoint que
-   o faça); as de trilhos contam cada abertura do detalhe com rede, mesmo repetida pelo mesmo
-   utilizador.
-7. **Edição e remoção.** A aplicação não edita nem apaga trilhos (o `PUT /trails/:id` existe mas não
-   é usado), nem apaga momentos, comentários, listas ou trilhos de uma lista; não existe endpoint
-   para obter um único momento (a aplicação filtra a lista).
-8. **Notificações por *polling*.** WorkManager a cada 15 min, contador a cada 60 s e chat a cada 7 s;
+1. **Autenticação.** Os tokens são assinados (HMAC-SHA256) e expiram ao fim de 30 dias, mas não
+   há *refresh token* nem lista de revogação. `TOKEN_SECRET` e `INTERNAL_TOKEN` têm valores de
+   desenvolvimento por omissão (ver `backend/.env.example`) e têm de ser definidos fora da demo.
+2. **Persistência em ficheiro JSON.** As escritas são atómicas (ficheiro temporário + `rename`),
+   mas cada escrita reescreve o ficheiro inteiro de forma síncrona e não há suporte a várias
+   instâncias; as imagens são guardadas como *data URL* dentro do JSON (pedidos limitados a 10 MB
+   em `trails` e `posts`).
+3. **Visualizações de momentos.** Não são incrementadas (não há endpoint que o faça). As de
+   trilhos contam uma vez por pessoa e trilho a cada 30 minutos e nunca as do criador.
+4. **Edição e remoção.** A aplicação não edita nem apaga trilhos (o `PUT /trails/:id` existe mas não
+   é usado), nem apaga momentos, comentários, listas ou trilhos de uma lista.
+5. **Notificações por *polling*.** WorkManager a cada 15 min, contador a cada 60 s e chat a cada 7 s;
    não há push (FCM). No Android 13+ a permissão `POST_NOTIFICATIONS` só é pedida nas Definições,
    por isso as notificações do sistema só aparecem depois de o utilizador as ativar aí.
-9. **Limites do modo offline.** Registo, edição de perfil, partilha e gestão de grupos exigem rede.
-   O login offline só funciona para as contas da semente e enquanto os seus registos locais mantêm
-   a palavra-passe: uma atualização da lista de utilizadores vinda do servidor substitui-os por
-   versões sem palavra-passe (uma sessão já iniciada continua válida offline).
-10. **Visibilidade com atraso.** O `posts` guarda em cache durante 30 s as respostas de `users` e
-    `trails`; depois de seguir alguém ou aderir a um trilho, momentos restritos podem demorar até
-    30 s a aparecer.
-11. **Mapas offline.** Não há descarga prévia de mapas; sem rede, o mapa depende dos mosaicos que a
-    osmdroid já tenha em cache.
-12. **Migração destrutiva.** A base Room usa `fallbackToDestructiveMigration`; uma futura mudança
-    de esquema sem migração apagaria também a outbox pendente.
-13. **Segurança de transporte.** Tráfego HTTP sem TLS (`usesCleartextTraffic`) e CORS aberto em
+6. **Limites do modo offline.** Registo, edição de perfil, partilha e gestão de grupos exigem rede.
+   O login offline só funciona para contas que já entraram com rede nesse dispositivo e enquanto o
+   token guardado não expirar.
+7. **Visibilidade com atraso.** O `posts` guarda em cache durante 30 s as respostas de `users` e
+   `trails`; depois de seguir alguém ou aderir a um trilho, momentos restritos podem demorar até
+   30 s a aparecer.
+8. **Mapas offline.** Não há descarga prévia de mapas; sem rede, o mapa depende dos mosaicos que a
+   osmdroid já tenha em cache.
+9. **Migrações.** A versão 2 → 3 da base Room é migrada (mantém a outbox); a versão 1 continua a
+   ser recriada. Futuras mudanças de esquema precisam da sua própria migração.
+10. **Segurança de transporte.** Tráfego HTTP sem TLS (`usesCleartextTraffic`) e CORS aberto em
     todos os serviços.
-14. **Testes.** Não há testes instrumentados de Compose nem testes automáticos do backend ou de
-    contrato entre serviços no repositório.
+11. **Testes.** Não há testes instrumentados de Compose; o teste de contrato da aplicação com o
+    backend (`BackendContractTest`) é opcional e só corre com `TRAILLINK_BACKEND_URL` definido.
 
 ### 8.2 Trabalho futuro
 
-- Tokens JWT assinados e com validade, palavras-passe com *hash* (bcrypt/argon2) e remoção das
-  palavras-passe da semente da aplicação.
-- Rede interna para as rotas entre serviços (ou token interno por segredo), e verificação de
-  membro nas leituras e entradas de conversas.
-- Acrescentar `healthcheck` aos sete serviços e usar `depends_on: condition: service_healthy`.
+- *Refresh tokens* e revogação de sessões.
 - Substituir os ficheiros JSON por uma base de dados (PostgreSQL ou MongoDB) e guardar imagens num
   armazenamento de objetos, mantendo os contratos REST.
-- Contar visualizações de momentos e visualizações únicas, e distinguir de facto a permissão
-  “Amigos” (por exemplo, só seguidores mútuos).
+- Contar visualizações de momentos.
 - Edição e remoção de trilhos, momentos, comentários e listas.
 - Notificações push com FCM e pedido de `POST_NOTIFICATIONS` no primeiro login.
 - Descarga de zonas de mapa para uso offline e adaptação da qualidade das imagens ao tipo de
   ligação.
-- Migrações Room explícitas, testes instrumentados de UI, testes de contrato e testes
-  automatizados do backend.
+- HTTPS no gateway e CORS restrito.
+- Testes instrumentados de UI.
+
+## 9. Revisão de segurança e robustez
+
+Depois de uma revisão do código foram corrigidos os seguintes problemas. Todos têm testes: os
+testes de ponta a ponta do backend (`backend/tests/e2e.test.ts`, `npm test`) e os testes
+unitários da aplicação.
+
+**Backend**
+
+| Problema | Correção |
+|---|---|
+| Token sem assinatura: qualquer pessoa se fazia passar por outra | Tokens HMAC-SHA256 com expiração (`shared/auth.ts`) |
+| Palavras-passe em texto simples | scrypt com sal; o seed é convertido ao arrancar |
+| Mensagens dos grupos legíveis sem sessão | `GET /chat/:id/messages` exige sessão e ser membro |
+| Remover um membro não tinha efeito (voltava a entrar) | Membro removido fica bloqueado no trilho |
+| Permissão escolhida ao criar o trilho perdia-se; “Amigos” = “Aberto” | A conversa herda a permissão; “Amigos” só aceita quem o criador segue |
+| `@tag` falsificável ao entrar no grupo | A tag vem do token |
+| Grupo de trilho inexistente (ou com `trails` em baixo) criado com quem pedia como criador | 404 / 503 |
+| Notificações e estatísticas falsas através do gateway; portas internas expostas | Cabeçalho interno exigido e removido no gateway; só a porta 8080 é publicada |
+| Ficheiro JSON corrompido era substituído pelo seed; escrita não atómica | Escrita com ficheiro temporário + `rename`; o ficheiro corrompido é guardado à parte |
+| Falta de validação, ids com colisões possíveis | Validação de waypoints, categorias, textos e alvos; ids com 48 bits aleatórios |
+| Visualizações contadas em cada abertura, incluindo as do autor | Uma por pessoa e trilho a cada 30 minutos, nunca do criador |
+| Código repetido em seis serviços | Módulo `services/shared` |
+| Sem *healthchecks* no Compose | `GET /health` em cada serviço; o gateway espera por todos (`service_healthy`) |
+| Backend sem testes | 17 testes de ponta a ponta (`backend/tests`) |
+
+**Aplicação Android**
+
+| Problema | Correção |
+|---|---|
+| Operações pendentes de um utilizador enviadas com a sessão de outro | A fila guarda o `userId` (Room v3, migração 2 → 3) |
+| Duplicados quando a resposta de uma criação se perdia | `Idempotency-Key` = id local, aceite pelos serviços |
+| Sessão expirada (401) apagava a fila | A fila espera pelo próximo login |
+| Login offline com passwords dentro do APK | Hash PBKDF2 guardado após um login online; reutiliza o token assinado |
+| Gravação GPS bloqueava após um salto de mais de 1 km | Limite de velocidade pelo tempo decorrido e reancoragem após 3 posições seguidas |
+| Ecrãs não se atualizavam depois de sincronizar | `syncEvents` no repositório; os ViewModels recarregam |
+| Escritas sobre objetos ainda só locais iam para o servidor com o id temporário | Ficam na fila, a seguir à criação |
+| `getPost` descarregava todos os posts; detalhes descarregavam todos os utilizadores | `GET /posts/:id` e `GET /users?ids=` |
+| Token em texto simples no DataStore | Cifrado com o Android Keystore |
+| `!!` na interface e interceptor de URL redundante | Removidos |
+

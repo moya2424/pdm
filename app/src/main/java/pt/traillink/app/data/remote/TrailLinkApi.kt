@@ -4,6 +4,7 @@ import pt.traillink.app.domain.model.*
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -19,7 +20,14 @@ interface TrailLinkApi {
     suspend fun register(@Body body: RegisterRequest): AuthResponse
 
     @GET("api/users")
-    suspend fun getUsers(@Query("q") query: String? = null): List<User>
+    suspend fun getUsers(
+        @Query("q") query: String? = null,
+        /** Comma-separated ids: only those users are returned. */
+        @Query("ids") ids: String? = null,
+    ): List<User>
+
+    @GET("api/users/me")
+    suspend fun me(): User
 
     @GET("api/users/{id}")
     suspend fun getUser(@Path("id") id: String): User
@@ -54,8 +62,13 @@ interface TrailLinkApi {
     @GET("api/trails/{id}")
     suspend fun getTrail(@Path("id") id: String): Trail
 
+    // Creations send `Idempotency-Key` (the local id): a replay after a lost response
+    // returns the object created the first time instead of a duplicate.
     @POST("api/trails")
-    suspend fun createTrail(@Body body: CreateTrailRequest): Trail
+    suspend fun createTrail(
+        @Body body: CreateTrailRequest,
+        @Header(IDEMPOTENCY_KEY) idempotencyKey: String? = null,
+    ): Trail
 
     @POST("api/trails/{id}/join")
     suspend fun joinTrail(@Path("id") id: String): Trail
@@ -67,14 +80,24 @@ interface TrailLinkApi {
         @Query("sort") sort: String = "date",
     ): List<Post>
 
+    @GET("api/posts/{id}")
+    suspend fun getPost(@Path("id") id: String): Post
+
     @POST("api/posts")
-    suspend fun createPost(@Body body: CreatePostRequest): Post
+    suspend fun createPost(
+        @Body body: CreatePostRequest,
+        @Header(IDEMPOTENCY_KEY) idempotencyKey: String? = null,
+    ): Post
 
     @GET("api/posts/{id}/comments")
     suspend fun getComments(@Path("id") postId: String): List<Comment>
 
     @POST("api/posts/{id}/comments")
-    suspend fun addComment(@Path("id") postId: String, @Body body: CommentRequest): Comment
+    suspend fun addComment(
+        @Path("id") postId: String,
+        @Body body: CommentRequest,
+        @Header(IDEMPOTENCY_KEY) idempotencyKey: String? = null,
+    ): Comment
 
     @POST("api/posts/rate")
     suspend fun rate(@Body body: RateRequest): RateResponse
@@ -98,7 +121,10 @@ interface TrailLinkApi {
     suspend fun getLists(@Query("ownerId") ownerId: String): List<FavouriteList>
 
     @POST("api/posts/lists")
-    suspend fun createList(@Body body: CreateListRequest): FavouriteList
+    suspend fun createList(
+        @Body body: CreateListRequest,
+        @Header(IDEMPOTENCY_KEY) idempotencyKey: String? = null,
+    ): FavouriteList
 
     @POST("api/posts/lists/{id}/add")
     suspend fun addToList(@Path("id") listId: String, @Body body: AddToListRequest): FavouriteList
@@ -114,7 +140,11 @@ interface TrailLinkApi {
     suspend fun joinConversation(@Path("id") id: String, @Body body: JoinConversationRequest): Conversation
 
     @POST("api/chat/{id}/messages")
-    suspend fun sendMessage(@Path("id") id: String, @Body body: SendMessageRequest): Message
+    suspend fun sendMessage(
+        @Path("id") id: String,
+        @Body body: SendMessageRequest,
+        @Header(IDEMPOTENCY_KEY) idempotencyKey: String? = null,
+    ): Message
 
     @GET("api/chat/{id}/messages")
     suspend fun getMessages(@Path("id") id: String): List<Message>
@@ -141,13 +171,14 @@ interface TrailLinkApi {
     @POST("api/notifications/{id}/read")
     suspend fun markNotificationRead(@Path("id") id: String): AppNotification
 
-    @POST("api/notifications")
-    suspend fun createNotification(@Body body: CreateNotificationRequest): AppNotification
-
     // ---------- Stats ----------
     @GET("api/stats/users/{id}")
     suspend fun getStats(@Path("id") userId: String): UserStats
 
     @GET("health")
     suspend fun health(): HealthResponse
+
+    companion object {
+        const val IDEMPOTENCY_KEY = "Idempotency-Key"
+    }
 }

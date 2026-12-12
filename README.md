@@ -39,6 +39,12 @@ The seeded data contains these accounts (also bundled in `app/src/main/assets/se
 |------|----------|
 | `ana_trails` | `ana123` |
 | `joao_outdoor` | `joao123` |
+| `estrela_club` | `club123` |
+| `ines_nature` | `ines123` |
+
+The passwords live only in the users service (hashed with scrypt when it starts); the app no
+longer ships them. Signing in without network works for accounts that already signed in online
+on that device.
 
 ## Repository layout
 
@@ -69,7 +75,11 @@ The seeded data contains these accounts (also bundled in `app/src/main/assets/se
 │       ├── posts/             8083 — posts, comments, ratings, favourites, shares
 │       ├── chat/              8084 — conversations, members, messages, permissions
 │       ├── notifications/     8085 — notification feed
-│       └── stats/             8086 — publishing dashboard aggregates
+│       ├── stats/             8086 — publishing dashboard aggregates
+│       └── shared/            auth (signed tokens, password hashing), atomic JSON store,
+│                              ids, service-to-service calls, idempotency, validation
+│   ├── tests/                 end-to-end tests of the seven services through the gateway
+│   └── .env.example           TOKEN_SECRET / INTERNAL_TOKEN template
 └── docs/
     ├── RELATORIO.md           relatório final do trabalho prático (pt)
     ├── Relatorio-TrailLink-PDM.pdf  versão PDF do relatório
@@ -92,11 +102,15 @@ The seeded data contains these accounts (also bundled in `app/src/main/assets/se
 
 ```bash
 cd backend
+cp .env.example .env   # then set TOKEN_SECRET and INTERNAL_TOKEN to long random values
 docker compose up --build
 ```
 
-This starts the gateway on <http://localhost:8080> and the six services on ports 8081–8086.
-Each service has its own container and JSON-file volume. Check the gateway:
+This starts the gateway on <http://localhost:8080>. The six services run on ports 8081–8086
+**inside** the compose network only: the gateway is the single public entry point, so the
+internal endpoints cannot be reached from outside. Each service has its own container and
+JSON-file volume. Without a `.env` file, development secrets are used (and each service prints a
+warning). Check the gateway:
 
 ```bash
 curl http://localhost:8080/health
@@ -127,7 +141,9 @@ wait
 ```
 
 The gateway’s defaults point at `localhost:8081`–`localhost:8086`, so no environment variables are
-needed for local development.
+needed for local development. The services then use the development `TOKEN_SECRET` /
+`INTERNAL_TOKEN` and keep their data in `services/<service>/data/db.json` (ignored by git and
+created from the seed on first start).
 
 ## 2. Build and run the Android app
 
@@ -180,6 +196,25 @@ inside this folder; only generated build artifacts are external.
 The Robolectric tests download the API 35 `android-all` runtime the first time they run, so that
 first run needs network access.
 
+Backend end-to-end tests (they start the seven services on free ports with temporary data):
+
+```bash
+cd backend
+npm install
+npm run install:services
+npm test
+```
+
+They check signed tokens, password hashing, group permissions (Aberto/Amigos/Anúncios), member
+removal, internal endpoints blocked at the gateway, idempotent creations, validation, single-post
+visibility and view counting.
+
+The app can also be tested against a running backend (opt-in, skipped otherwise):
+
+```bash
+TRAILLINK_BACKEND_URL=http://localhost:8080/ ./gradlew :app:testDebugUnitTest --tests '*BackendContractTest*'
+```
+
 The unit tests cover:
 
 - `GeoUtilsTest` — haversine distance, route distance rounding, edge cases.
@@ -192,9 +227,16 @@ The unit tests cover:
 - `CacheStoreRoomTest` (Robolectric, in-memory Room) — seeding, refreshes that keep rows created
   offline, local-id → server-id remapping and an outbox replay through Room.
 - `OutboxProcessorTest` / `IdRemapperTest` — replay order, id rewriting, retry on network/5xx
-  errors and dropping rejected (4xx) operations.
-- `RouteFilterTest` / `RouteRecorderTest` — the GPS route filter (120 m accuracy, 1 km jumps, 12 m
-  minimum step) and the recording state.
+  errors, dropping rejected (4xx) operations, keeping the queue on 401 and not re-sending
+  creations that already reached the server.
+- `OfflinePersistenceRepositoryTest` also checks that queued changes belong to the user who
+  made them, the idempotency keys, a comment on a post that only exists on the device and the
+  offline login.
+- `RouteFilterTest` / `RouteRecorderTest` — the GPS route filter (120 m accuracy, jumps that are
+  impossible for the elapsed time, re-anchoring after a long signal loss, 12 m minimum step) and
+  the recording state.
+- `BackendContractTest` — the real repository, Retrofit API and outbox against a running backend
+  (opt-in, see above).
 
 ## Offline behaviour
 
@@ -207,7 +249,11 @@ Creating trails, joining a trail, posting moments, commenting, sending messages,
 following, marking notifications as read and managing favourite lists also work offline: the
 change is applied locally and stored in a pending-operations table (outbox). The outbox is replayed
 in order by a WorkManager worker when the connection returns (also triggered by `NetworkMonitor`
-and at app start); ids created offline are remapped to the server ids. **Definições** shows the
+and at app start); ids created offline are remapped to the server ids. Each queued change belongs
+to the user who made it and is only sent with that user's session. Creations carry their local id
+as `Idempotency-Key`, so a request whose response was lost is not created twice. If the session
+expires (HTTP 401) the queue waits for the next login instead of being dropped. Screens reload
+automatically after a sync. **Definições** shows the
 number of pending changes and a “Sincronizar agora” button. Other actions (register, profile edit,
 share, group membership and permissions) still need a connection.
 
@@ -220,20 +266,24 @@ available in **Definições** and keeps pending changes. The Room schema is expo
 **Gravar** in **Criar → Novo trilho** starts a foreground service (`foregroundServiceType=location`)
 that keeps recording with the screen off. A notification shows the points and distance and has a
 **Parar** action; tapping it reopens the trail form. The same GPS filter is applied (GPS only while
-it is on, accuracy ≤ 120 m, no jumps over 1 km, 12 m minimum step).
+it is on, accuracy ≤ 120 m, no jumps that are impossible for the elapsed time — more than 1 km or
+faster than 80 km/h —, 12 m minimum step). After three far fixes in a row (a tunnel, a long signal
+loss) the route continues from the new position instead of getting stuck.
 
 ## Known limitations
 
-- Authentication tokens are signed-in payloads encoded as base64url JSON, not cryptographically
-  signed JWTs. This is adequate for the assignment demo but must not be used in production.
+- Tokens are HMAC-SHA256 signed and expire after 30 days, passwords are hashed with scrypt and the
+  app stores the token encrypted with the Android Keystore. There is no refresh token or
+  revocation list; `TOKEN_SECRET` and `INTERNAL_TOKEN` must be set to real secrets outside a demo.
 - JSON-file persistence per service is intentionally simple; the REST contracts can be backed by
   MongoDB/PostgreSQL without changing the client.
 - Images are stored as data URLs inside the JSON stores, which limits payload size.
 - Notifications are refreshed by periodic WorkManager polling; there is no FCM push integration.
 - OpenStreetMap tiles require network access; cached map tiles are not implemented.
-- The backend services have no automated test suite.
 - Upgrading an existing install from the old JSON cache (database version 1) recreates the local
-  database; content is reloaded from `seed.json` and the server.
+  database; content is reloaded from `seed.json` and the server. Version 2 → 3 is migrated and
+  keeps pending changes. Sessions from older app versions (unsigned tokens) are discarded: sign in
+  again.
 - The Room outbox and the background recording service are covered by build, lint and unit tests,
   but have not yet been exercised on an emulator or device.
 

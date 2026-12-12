@@ -192,7 +192,7 @@ fun ShareSheet(
                 }
                 if (filtered.isEmpty()) {
                     Text(
-                        if (state.error != null) state.error!! else "Nenhuma pessoa encontrada.",
+                        state.error ?: "Nenhuma pessoa encontrada.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 18.dp),
@@ -226,7 +226,7 @@ fun ShareSheet(
             if (state.error != null && !state.loading) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    state.error!!,
+                    state.error.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )

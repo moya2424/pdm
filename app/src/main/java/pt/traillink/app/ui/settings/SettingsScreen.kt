@@ -230,7 +230,7 @@ fun SettingsScreen(
                 )
                 if (state.error != null) {
                     Text(
-                        state.error!!,
+                        state.error.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(top = 5.dp),

@@ -22,6 +22,8 @@ data class LocationSample(
     val lat: Double,
     val lng: Double,
     val accuracy: Float,
+    /** When the fix was taken (milliseconds since the epoch). */
+    val timeMillis: Long = System.currentTimeMillis(),
 )
 
 class LocationTracker(private val context: Context) {
@@ -169,5 +171,6 @@ class LocationTracker(private val context: Context) {
         else -> null
     }
 
-    private fun Location.toSample() = LocationSample(latitude, longitude, accuracy)
+    private fun Location.toSample() =
+        LocationSample(latitude, longitude, accuracy, time.takeIf { it > 0 } ?: System.currentTimeMillis())
 }

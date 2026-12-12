@@ -44,7 +44,7 @@ enum class Permission(val label: String, val hint: String) {
     OPEN("Aberto", "Qualquer pessoa pode entrar e falar"),
 
     @SerialName("friends")
-    FRIENDS("Amigos", "Pensado para círculos de amigos"),
+    FRIENDS("Amigos", "Só quem o criador segue pode entrar"),
 
     @SerialName("broadcast")
     BROADCAST("Anúncios", "Só o criador pode publicar"),
@@ -88,7 +88,6 @@ data class User(
     val username: String,
     val tag: String = "@$username",
     val email: String? = null,
-    val password: String? = null,
     val description: String = "",
     val avatarUrl: String? = null,
     val interests: List<String> = emptyList(),
@@ -365,14 +364,6 @@ data class AddMemberRequest(val tag: String, val userId: String)
 
 @Serializable
 data class SendMessageRequest(val body: String)
-
-@Serializable
-data class CreateNotificationRequest(
-    val userId: String,
-    val type: String,
-    val title: String,
-    val body: String,
-)
 
 @Serializable
 data class ApiError(val error: String? = null, val message: String? = null)

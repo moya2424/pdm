@@ -14,6 +14,10 @@ data class RouteRecordingState(
     val currentLocation: Pair<Double, Double>? = null,
     val error: String? = null,
     val startedAt: Long = 0L,
+    /** Time of the last GPS point added (null while the last point was drawn by hand). */
+    val lastPointAt: Long? = null,
+    /** Fixes rejected as jumps since the last accepted one (see [RouteFilter.REANCHOR_AFTER]). */
+    val rejectedInARow: Int = 0,
 ) {
     val distanceKm: Double get() = GeoUtils.pathDistanceKm(points)
 }
@@ -37,14 +41,26 @@ class RouteRecorder {
         var added = false
         _state.update { current ->
             if (!current.active) return@update current
-            when (RouteFilter.decide(current.points.lastOrNull(), sample.lat, sample.lng)) {
-                RouteFilter.Decision.REJECT -> current
-                RouteFilter.Decision.MOVE_ONLY -> current.copy(currentLocation = sample.lat to sample.lng)
+            val decision = RouteFilter.decide(
+                last = current.points.lastOrNull(),
+                lat = sample.lat,
+                lng = sample.lng,
+                elapsedMs = current.lastPointAt?.let { sample.timeMillis - it },
+                rejectedInARow = current.rejectedInARow,
+            )
+            when (decision) {
+                RouteFilter.Decision.REJECT -> current.copy(rejectedInARow = current.rejectedInARow + 1)
+                RouteFilter.Decision.MOVE_ONLY -> current.copy(
+                    currentLocation = sample.lat to sample.lng,
+                    rejectedInARow = 0,
+                )
                 RouteFilter.Decision.ADD -> {
                     added = true
                     current.copy(
                         currentLocation = sample.lat to sample.lng,
                         points = current.points + Waypoint(current.points.size, sample.lat, sample.lng),
+                        lastPointAt = sample.timeMillis,
+                        rejectedInARow = 0,
                     )
                 }
             }
@@ -54,7 +70,8 @@ class RouteRecorder {
 
     /** Manual edits made on the map while recording (undo, extra tapped point). */
     fun replacePoints(points: List<Waypoint>) {
-        _state.update { if (it.active) it.copy(points = points) else it }
+        // The last point may now be one drawn by hand, with no time of its own.
+        _state.update { if (it.active) it.copy(points = points, lastPointAt = null, rejectedInARow = 0) else it }
     }
 
     fun stop() {

@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
-import { load, save } from './store';
+import { isInternal } from '../../shared/auth';
+import { load, save } from '../../shared/store';
 
 // Per-user aggregate of published-content history, fed by events from other services.
 interface UserStats {
@@ -46,6 +47,9 @@ const db = load({ stats: seed });
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Used by the Docker healthcheck (declared first so no other route shadows it).
+app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'stats' }));
 
 function emptyStats(userId: string): UserStats {
   return {
@@ -97,13 +101,18 @@ app.get('/users/:id', (req, res) => {
 });
 
 // Ingest an event (e.g. "view", "comment", "publish", "like", "unlike", "rating").
+// Internal only: events come from the trails and posts services.
+const EVENT_TYPES = ['publish', 'view', 'comment', 'like', 'unlike', 'share', 'rating'];
+
 app.post('/events', (req, res) => {
+  if (!isInternal(req)) return res.status(403).json({ error: 'forbidden' });
   const body = (req.body || {}) as Record<string, unknown>;
   const userId = body.userId;
   const type = body.type;
   if (!userId || !type || typeof userId !== 'string' || typeof type !== 'string') {
     return res.status(400).json({ error: 'userId and type required' });
   }
+  if (!EVENT_TYPES.includes(type)) return res.status(400).json({ error: 'unknown event type' });
   let stats = db.stats.find((s) => s.userId === userId);
   if (!stats) {
     stats = emptyStats(userId);
@@ -120,7 +129,7 @@ app.post('/events', (req, res) => {
     stats.totalLikes = Math.max(0, stats.totalLikes - 1);
     countsAsActivity = false;
   }
-  if (type === 'share') stats.totalViews += 0;
+  // 'share' only counts as activity.
   if (type === 'rating') applyRating(stats, body.stars, body);
   if (countsAsActivity) {
     stats.activityByMonth[month] = (stats.activityByMonth[month] || 0) + 1;

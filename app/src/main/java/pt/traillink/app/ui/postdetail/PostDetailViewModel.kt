@@ -47,6 +47,8 @@ class PostDetailViewModel(
 
     init {
         load()
+        // Reload when changes made offline reach the server.
+        viewModelScope.launch { repository.syncEvents.collect { load() } }
     }
 
     fun load() {
@@ -69,15 +71,15 @@ class PostDetailViewModel(
 
             coroutineScope {
                 val commentsDeferred = async { repository.getComments(post.id) }
-                val usersDeferred = async { repository.getUsers() }
-                val trailsDeferred = async { repository.getAllTrails() }
+                val trailDeferred = async { repository.getTrail(post.trailId) }
                 val ratingDeferred = async {
                     repository.getMyRating(TargetType.POST, post.id)
                 }
 
                 val comments = (commentsDeferred.await() as? LoadResult.Success)?.data.orEmpty()
-                val users = (usersDeferred.await() as? LoadResult.Success)?.data.orEmpty()
-                val trails = (trailsDeferred.await() as? LoadResult.Success)?.data.orEmpty()
+                val userIds = comments.map { comment -> comment.authorId } + post.authorId
+                val users = (repository.getUsersByIds(userIds) as? LoadResult.Success)?.data.orEmpty()
+                val trail = (trailDeferred.await() as? LoadResult.Success)?.data
                 val myRating = (ratingDeferred.await() as? LoadResult.Success)?.data
 
                 _state.update {
@@ -85,7 +87,7 @@ class PostDetailViewModel(
                         loading = false,
                         post = post,
                         author = users.firstOrNull { user -> user.id == post.authorId },
-                        trail = trails.firstOrNull { trail -> trail.id == post.trailId },
+                        trail = trail,
                         users = users.associateBy { user -> user.id },
                         comments = comments,
                         myRating = myRating,

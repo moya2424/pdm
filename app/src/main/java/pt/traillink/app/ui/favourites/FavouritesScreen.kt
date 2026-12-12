@@ -162,7 +162,7 @@ fun FavouritesScreen(
         when {
             state.loading -> item { LoadingPane(message = "A abrir a lista…") }
             state.error != null -> item {
-                ErrorPane(state.error!!, onRetry = { viewModel.load() })
+                ErrorPane(state.error.orEmpty(), onRetry = { viewModel.load() })
             }
             list != null -> {
                 item {

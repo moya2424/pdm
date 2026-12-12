@@ -1,6 +1,11 @@
 import express from 'express';
 import cors from 'cors';
-import { load, save } from './store';
+import { isInternal, uid } from '../../shared/auth';
+import { getJson, fetchJson, ingestEvent, notify } from '../../shared/http';
+import { findIdempotent, idempotencyKey, IdempotencyStore, rememberIdempotent } from '../../shared/idempotency';
+import { newId } from '../../shared/ids';
+import { load, save } from '../../shared/store';
+import { isNonEmptyString, optionalString, parseWaypoints } from '../../shared/validation';
 
 interface Waypoint {
   index: number;
@@ -24,6 +29,8 @@ interface Trail {
   createdAt: string;
   stats: { views: number; likes: number; avgRating: number; ratingCount: number };
   joiners: string[];
+  /** Removed from the group by the creator: cannot join again unless added back. */
+  blocked?: string[];
   coverUrl: string;
 }
 
@@ -122,25 +129,22 @@ const seed: Trail[] = [
   },
 ];
 
-const db = load({ trails: seed });
+const db = load<{ trails: Trail[]; idempotency?: IdempotencyStore }>({ trails: seed });
+db.idempotency ??= {};
+const idempotency = db.idempotency;
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-const USERS_URL = process.env.USERS_URL || 'http://localhost:8081';
-const NOTIFICATIONS_URL = process.env.NOTIFICATIONS_URL || 'http://localhost:8085';
-const STATS_URL = process.env.STATS_URL || 'http://localhost:8086';
-const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || 'traillink-internal';
+// Used by the Docker healthcheck (declared first so no other route shadows it).
+app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'trails' }));
 
-function uid(req: express.Request): string | null {
-  const h = req.headers.authorization || '';
-  if (!h.startsWith('Bearer ')) return null;
-  try {
-    return JSON.parse(Buffer.from(h.slice(7), 'base64url').toString()).id ?? null;
-  } catch {
-    return null;
-  }
-}
+const USERS_URL = process.env.USERS_URL || 'http://localhost:8081';
+
+const CATEGORIES = ['hiking', 'trail-running', 'cycling', 'mountaineering', 'family'];
+const DIFFICULTIES = ['easy', 'moderate', 'hard'];
+const PERMISSIONS = ['open', 'friends', 'broadcast'];
 
 function haversine(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371;
@@ -158,46 +162,6 @@ function pathDistance(waypoints: Waypoint[]): number {
   return Math.round(d * 10) / 10;
 }
 
-const newId = () => 't_' + Math.random().toString(36).slice(2, 8);
-
-async function getJson<T>(url: string): Promise<T | null> {
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
-async function notify(userId: string, type: string, title: string, body: string): Promise<void> {
-  if (!userId) return;
-  try {
-    await fetch(NOTIFICATIONS_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ userId, type, title, body }),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Notifications are best-effort: a trail must still be created if that
-    // microservice is temporarily down (graceful degradation).
-  }
-}
-
-async function ingestEvent(userId: string, type: string, extra: Record<string, unknown> = {}): Promise<void> {
-  try {
-    await fetch(`${STATS_URL}/events`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ userId, type, ...extra }),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Statistics are eventually consistent and must not block writes.
-  }
-}
-
 async function notifyFollowers(authorId: string, trail: Trail): Promise<void> {
   const profile = await getJson<{ tag?: string; followers?: string[] }>(`${USERS_URL}/${authorId}`);
   if (!profile?.followers?.length) return;
@@ -205,15 +169,28 @@ async function notifyFollowers(authorId: string, trail: Trail): Promise<void> {
   await Promise.all(
     profile.followers
       .filter((followerId) => followerId !== authorId)
-      .map((followerId) =>
-        notify(
-          followerId,
-          'new_trail',
-          `Novo trilho de ${who}`,
-          `${trail.name} — ${trail.area}`,
-        ),
-      ),
+      .map((followerId) => notify(followerId, 'new_trail', `Novo trilho de ${who}`, `${trail.name} — ${trail.area}`)),
   );
+}
+
+/**
+ * A view is counted once per viewer and trail every 30 minutes, and never for the
+ * creator, so refreshing the detail screen no longer inflates the counter.
+ */
+const recentViews = new Map<string, number>();
+const VIEW_WINDOW_MS = 30 * 60 * 1000;
+
+function shouldCountView(trail: Trail, viewerKey: string, viewerId: string | null): boolean {
+  if (viewerId && viewerId === trail.creatorId) return false;
+  const key = `${trail.id}:${viewerKey}`;
+  const now = Date.now();
+  const last = recentViews.get(key);
+  if (last !== undefined && now - last < VIEW_WINDOW_MS) return false;
+  recentViews.set(key, now);
+  if (recentViews.size > 10_000) {
+    for (const [entry, at] of recentViews) if (now - at >= VIEW_WINDOW_MS) recentViews.delete(entry);
+  }
+  return true;
 }
 
 app.get('/', (req, res) => {
@@ -278,35 +255,61 @@ app.get('/lookup/:id', (req, res) => {
     creatorId: trail.creatorId,
     permission: trail.permission,
     joiners: trail.joiners,
+    blocked: trail.blocked || [],
   });
 });
 
 app.get('/:id', (req, res) => {
   const trail = db.trails.find((t) => t.id === req.params.id);
   if (!trail) return res.status(404).json({ error: 'trail not found' });
-  trail.stats.views += 1;
-  save(db);
-  void ingestEvent(trail.creatorId, 'view');
+  const viewer = uid(req);
+  if (shouldCountView(trail, viewer || `ip:${req.ip}`, viewer)) {
+    trail.stats.views += 1;
+    save(db);
+    void ingestEvent(trail.creatorId, 'view');
+  }
   res.json(trail);
 });
 
 app.post('/', (req, res) => {
   const me = uid(req);
   if (!me) return res.status(401).json({ error: 'authentication required' });
-  const { name, area, category, difficulty, description, waypoints, permission, coverUrl } = req.body || {};
-  if (!name || !area || !category || !waypoints || waypoints.length < 2) {
-    return res.status(400).json({ error: 'name, area, category and at least 2 waypoints required' });
+
+  const key = idempotencyKey(req);
+  const previousId = findIdempotent(idempotency, me, key);
+  const previous = previousId && db.trails.find((t) => t.id === previousId);
+  if (previous) return res.status(200).json(previous);
+
+  const body = req.body || {};
+  const waypoints = parseWaypoints(body.waypoints);
+  if (!isNonEmptyString(body.name, 120) || !isNonEmptyString(body.area, 120) || !waypoints) {
+    return res.status(400).json({ error: 'name, area, category and at least 2 valid waypoints required' });
   }
+  if (!CATEGORIES.includes(body.category)) return res.status(400).json({ error: 'invalid category' });
+  const difficulty = body.difficulty ?? 'moderate';
+  if (!DIFFICULTIES.includes(difficulty)) return res.status(400).json({ error: 'invalid difficulty' });
+  const permission = body.permission ?? 'open';
+  if (!PERMISSIONS.includes(permission)) return res.status(400).json({ error: 'invalid permission' });
+  const description = optionalString(body.description, 4000);
+  const coverUrl = optionalString(body.coverUrl, 8_000_000);
+  if (description === null || coverUrl === null) return res.status(400).json({ error: 'invalid description or cover' });
+  const elevation = Number(body.elevationGainM || 0);
+  if (!Number.isFinite(elevation) || elevation < 0 || elevation > 20000) {
+    return res.status(400).json({ error: 'invalid elevation gain' });
+  }
+
   const trail: Trail = {
-    id: newId(), creatorId: me, name, area, category, difficulty: difficulty || 'moderate',
-    description: description || '', waypoints, distanceKm: pathDistance(waypoints),
-    elevationGainM: Number(req.body.elevationGainM || 0), permission: permission || 'open',
+    id: newId('t'), creatorId: me, name: body.name.trim(), area: body.area.trim(), category: body.category,
+    difficulty, description, waypoints, distanceKm: pathDistance(waypoints),
+    elevationGainM: Math.round(elevation), permission,
     createdAt: new Date().toISOString(),
     stats: { views: 0, likes: 0, avgRating: 0, ratingCount: 0 },
     joiners: [me],
-    coverUrl: coverUrl || '',
+    blocked: [],
+    coverUrl,
   };
   db.trails.push(trail);
+  rememberIdempotent(idempotency, me, key, trail.id);
   save(db);
   void ingestEvent(me, 'publish');
   void notifyFollowers(me, trail);
@@ -315,54 +318,114 @@ app.post('/', (req, res) => {
 
 app.put('/:id', (req, res) => {
   const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const trail = db.trails.find((t) => t.id === req.params.id);
   if (!trail) return res.status(404).json({ error: 'trail not found' });
   if (me !== trail.creatorId) return res.status(403).json({ error: 'forbidden' });
-  if (req.body.name !== undefined) trail.name = req.body.name;
-  if (req.body.description !== undefined) trail.description = req.body.description;
-  if (req.body.waypoints !== undefined) {
-    trail.waypoints = req.body.waypoints;
-    trail.distanceKm = pathDistance(req.body.waypoints);
+  const body = req.body || {};
+  if (body.name !== undefined) {
+    if (!isNonEmptyString(body.name, 120)) return res.status(400).json({ error: 'invalid name' });
+    trail.name = body.name.trim();
   }
-  if (req.body.permission !== undefined) trail.permission = req.body.permission;
-  if (req.body.coverUrl !== undefined) trail.coverUrl = req.body.coverUrl;
+  if (body.description !== undefined) {
+    const description = optionalString(body.description, 4000);
+    if (description === null) return res.status(400).json({ error: 'invalid description' });
+    trail.description = description;
+  }
+  if (body.waypoints !== undefined) {
+    const waypoints = parseWaypoints(body.waypoints);
+    if (!waypoints) return res.status(400).json({ error: 'at least 2 valid waypoints required' });
+    trail.waypoints = waypoints;
+    trail.distanceKm = pathDistance(waypoints);
+  }
+  if (body.coverUrl !== undefined) {
+    const coverUrl = optionalString(body.coverUrl, 8_000_000);
+    if (coverUrl === null) return res.status(400).json({ error: 'invalid cover' });
+    trail.coverUrl = coverUrl;
+  }
+  // The permission is changed through the group (chat service), which keeps the
+  // trail and its conversation in sync.
   save(db);
   res.json(trail);
 });
 
-// Internal callback from the posts service after a trail rating changes.
+// ----------------------------------------------------------------- internal
+
+// Callback from the posts service after a trail rating changes.
 app.patch('/:id/stats', (req, res) => {
-  if (req.headers['x-traillink-internal'] !== INTERNAL_TOKEN) {
-    return res.status(403).json({ error: 'forbidden' });
-  }
+  if (!isInternal(req)) return res.status(403).json({ error: 'forbidden' });
   const trail = db.trails.find((t) => t.id === req.params.id);
   if (!trail) return res.status(404).json({ error: 'trail not found' });
   const { avgRating, ratingCount, likes } = req.body || {};
-  if (avgRating !== undefined) trail.stats.avgRating = Number(avgRating);
-  if (ratingCount !== undefined) trail.stats.ratingCount = Number(ratingCount);
-  if (likes !== undefined) trail.stats.likes = Number(likes);
+  if (Number.isFinite(Number(avgRating))) trail.stats.avgRating = Number(avgRating);
+  if (Number.isFinite(Number(ratingCount))) trail.stats.ratingCount = Number(ratingCount);
+  if (Number.isFinite(Number(likes))) trail.stats.likes = Number(likes);
   save(db);
   res.json(trail);
 });
 
-app.post('/:id/join', (req, res) => {
-  const me = uid(req);
+// The chat service changes the group permission: the trail follows it.
+app.patch('/:id/permission', (req, res) => {
+  if (!isInternal(req)) return res.status(403).json({ error: 'forbidden' });
   const trail = db.trails.find((t) => t.id === req.params.id);
-  if (!me || !trail) return res.status(404).json({ error: 'not found' });
-  if (!trail.joiners.includes(me)) {
-    trail.joiners.push(me);
-    save(db);
-    if (trail.creatorId !== me) {
-      void (async () => {
-        const profile = await getJson<{ tag?: string }>(`${USERS_URL}/${me}`);
-        await notify(
-          trail.creatorId,
-          'join',
-          'Nova pessoa no grupo',
-          `${profile?.tag || 'Alguém'} juntou-se a ${trail.name}`,
-        );
-      })();
+  if (!trail) return res.status(404).json({ error: 'trail not found' });
+  const { permission } = req.body || {};
+  if (!PERMISSIONS.includes(permission)) return res.status(400).json({ error: 'invalid permission' });
+  trail.permission = permission;
+  save(db);
+  res.json(trail);
+});
+
+// The creator added or removed someone in the group (chat service).
+app.post('/:id/members', (req, res) => {
+  if (!isInternal(req)) return res.status(403).json({ error: 'forbidden' });
+  const trail = db.trails.find((t) => t.id === req.params.id);
+  if (!trail) return res.status(404).json({ error: 'trail not found' });
+  const { userId, action } = req.body || {};
+  if (typeof userId !== 'string' || !userId) return res.status(400).json({ error: 'userId required' });
+  trail.blocked ??= [];
+  if (action === 'add') {
+    if (!trail.joiners.includes(userId)) trail.joiners.push(userId);
+    trail.blocked = trail.blocked.filter((id) => id !== userId);
+  } else if (action === 'remove') {
+    if (userId === trail.creatorId) return res.status(400).json({ error: 'the creator cannot be removed' });
+    trail.joiners = trail.joiners.filter((id) => id !== userId);
+    if (!trail.blocked.includes(userId)) trail.blocked.push(userId);
+  } else {
+    return res.status(400).json({ error: 'action must be add or remove' });
+  }
+  save(db);
+  res.json(trail);
+});
+
+// ----------------------------------------------------------------- joining
+
+app.post('/:id/join', async (req, res) => {
+  const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
+  const trail = db.trails.find((t) => t.id === req.params.id);
+  if (!trail) return res.status(404).json({ error: 'trail not found' });
+  if (trail.joiners.includes(me)) return res.json(trail);
+  if ((trail.blocked || []).includes(me)) {
+    return res.status(403).json({ error: 'the creator removed you from this group' });
+  }
+  if (trail.permission === 'friends') {
+    // "Amigos": only people the creator follows can join on their own.
+    const creator = await fetchJson<{ following?: string[] }>(`${USERS_URL}/${trail.creatorId}`);
+    if (creator.status === 0 || creator.status >= 500) {
+      return res.status(503).json({ error: 'service_unavailable', service: 'users' });
     }
+    if (!creator.data?.following?.includes(me)) {
+      return res.status(403).json({ error: 'only friends of the creator can join this group' });
+    }
+  }
+  trail.joiners.push(me);
+  save(db);
+  if (trail.creatorId !== me) {
+    void (async () => {
+      const profile = await getJson<{ tag?: string }>(`${USERS_URL}/${me}`);
+      await notify(trail.creatorId, 'join', 'Nova pessoa no grupo', `${profile?.tag || 'Alguém'} juntou-se a ${trail.name}`);
+    })();
   }
   res.json(trail);
 });

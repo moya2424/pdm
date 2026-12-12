@@ -1,12 +1,21 @@
 import express from 'express';
 import cors from 'cors';
 import { createProxyMiddleware } from 'http-proxy-middleware';
+// Must match INTERNAL_HEADER in services/shared/auth.ts.
+const INTERNAL_HEADER = 'x-traillink-internal';
 
 const app = express();
 app.use(cors());
 // NOTE: no express.json() here — the gateway must forward request bodies to the
 // services untouched. Parsing the body first would consume the stream and make
 // the proxy hang on POST/PUT.
+
+// Service-to-service calls never go through the gateway: a public request must not
+// be able to present itself as internal, whatever header it sends.
+app.use((req, _res, next) => {
+  delete req.headers[INTERNAL_HEADER];
+  next();
+});
 
 // Single public entry point: routes /api/<service> to the matching container.
 const routes: Array<[string, string]> = [
@@ -25,10 +34,15 @@ for (const [prefix, target] of routes) {
       target,
       changeOrigin: true,
       pathRewrite: { [`^${prefix}`]: '' },
+      onProxyReq: (proxyReq) => {
+        proxyReq.removeHeader(INTERNAL_HEADER);
+      },
       onError: (_err, _req, res) => {
         // Graceful degradation: a failing service returns a structured error
         // instead of taking the whole gateway down.
-        (res as express.Response).status(503).json({
+        const response = res as express.Response;
+        if (response.headersSent) return;
+        response.status(503).json({
           error: 'service_unavailable',
           service: prefix.replace('/api/', ''),
         });

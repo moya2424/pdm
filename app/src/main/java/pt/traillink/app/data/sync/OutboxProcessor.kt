@@ -37,6 +37,8 @@ data class SyncReport(
     val remaining: Int = 0,
     /** True when the replay stopped because the network or the gateway went away. */
     val interrupted: Boolean = false,
+    /** True when the server refused the session (401): the queue waits for a new login. */
+    val authRequired: Boolean = false,
 )
 
 /**
@@ -46,8 +48,15 @@ data class SyncReport(
  *
  * - connectivity problems (no network, timeout, gateway or service down: IO errors,
  *   HTTP 5xx/408/429) stop the replay and keep the operation for the next attempt;
+ * - an expired or invalid session (HTTP 401) also stops and keeps the queue: it is
+ *   sent after the user signs in again;
  * - any other HTTP error means the server rejected the write (validation, missing
  *   target, permission): the operation is dropped so it cannot block the queue.
+ *
+ * Creations are sent with their local id as `Idempotency-Key`, so an operation whose
+ * response was lost is not created twice when it is replayed. If the id of an
+ * operation's own object is already mapped, it was created before the app could
+ * remove the row: the row is simply discarded.
  */
 class OutboxProcessor(
     private val store: OutboxStore,
@@ -66,7 +75,16 @@ class OutboxProcessor(
         // is running are picked up too, and each iteration removes its operation.
         while (true) {
             val stored = store.pending().firstOrNull() ?: break
-            val payload = IdRemapper.rewrite(stored.payload, store.mappings())
+            val mappings = store.mappings()
+            val ownLocalId = runCatching {
+                json.decodeFromString(OutboxOperation.serializer(), stored.payload).localId
+            }.getOrNull()
+            if (ownLocalId != null && ownLocalId in mappings) {
+                store.remove(stored.id)
+                sent++
+                continue
+            }
+            val payload = IdRemapper.rewrite(stored.payload, mappings)
             val operation = runCatching {
                 json.decodeFromString(OutboxOperation.serializer(), payload)
             }.getOrNull()
@@ -91,6 +109,16 @@ class OutboxProcessor(
                     store.markFailed(stored.id, throwable.message)
                     return@withLock SyncReport(sent, rejected, store.pending().size, interrupted = true)
                 }
+                if (isAuthError(throwable)) {
+                    store.markFailed(stored.id, throwable.message)
+                    return@withLock SyncReport(
+                        sent,
+                        rejected,
+                        store.pending().size,
+                        interrupted = true,
+                        authRequired = true,
+                    )
+                }
                 val localId = operation.localId
                 val kind = operation.localKind
                 if (localId != null && kind != null) store.onRejected(kind, localId)
@@ -107,5 +135,8 @@ class OutboxProcessor(
             is HttpException -> throwable.code() >= 500 || throwable.code() == 408 || throwable.code() == 429
             else -> false
         }
+
+        fun isAuthError(throwable: Throwable): Boolean =
+            throwable is HttpException && throwable.code() == 401
     }
 }

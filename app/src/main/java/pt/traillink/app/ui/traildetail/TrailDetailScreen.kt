@@ -153,7 +153,7 @@ fun TrailDetailScreen(
         state.error != null && trail == null -> {
             Column(Modifier.fillMaxSize()) {
                 DetailBackBar(title = "Trilho", onBack = onBack)
-                ErrorPane(state.error!!, onRetry = { viewModel.load(initial = true) })
+                ErrorPane(state.error.orEmpty(), onRetry = { viewModel.load(initial = true) })
             }
         }
 
@@ -916,7 +916,7 @@ private fun RatingSheet(
             if (validation != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    validation!!,
+                    validation.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )

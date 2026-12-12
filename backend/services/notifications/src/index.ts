@@ -1,6 +1,8 @@
 import express from 'express';
 import cors from 'cors';
-import { load, save } from './store';
+import { isInternal, uid } from '../../shared/auth';
+import { newId } from '../../shared/ids';
+import { load, save } from '../../shared/store';
 
 interface Notification {
   id: string;
@@ -45,17 +47,8 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-function uid(req: express.Request): string | null {
-  const h = req.headers.authorization || '';
-  if (!h.startsWith('Bearer ')) return null;
-  try {
-    return JSON.parse(Buffer.from(h.slice(7), 'base64url').toString()).id ?? null;
-  } catch {
-    return null;
-  }
-}
-
-const newId = () => 'n_' + Math.random().toString(36).slice(2, 8);
+// Used by the Docker healthcheck (declared first so no other route shadows it).
+app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'notifications' }));
 
 app.get('/', (req, res) => {
   const me = uid(req);
@@ -66,12 +59,16 @@ app.get('/', (req, res) => {
   res.json(mine);
 });
 
-// Called by other services to push a notification to a user.
+// Called by other services to push a notification to a user (internal only:
+// the gateway strips the internal header, so the app cannot create notifications).
 app.post('/', (req, res) => {
+  if (!isInternal(req)) return res.status(403).json({ error: 'forbidden' });
   const { userId, type, title, body } = req.body || {};
-  if (!userId || !type || !title) return res.status(400).json({ error: 'userId, type and title required' });
+  if (typeof userId !== 'string' || typeof type !== 'string' || typeof title !== 'string' || !userId || !type || !title) {
+    return res.status(400).json({ error: 'userId, type and title required' });
+  }
   const n: Notification = {
-    id: newId(), userId, type, title, body: body || '', read: false,
+    id: newId('n'), userId, type, title: title.slice(0, 120), body: String(body || '').slice(0, 300), read: false,
     createdAt: new Date().toISOString(),
   };
   db.notifications.push(n);

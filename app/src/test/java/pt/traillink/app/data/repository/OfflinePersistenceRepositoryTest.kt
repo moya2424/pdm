@@ -38,7 +38,6 @@ import pt.traillink.app.domain.model.Comment
 import pt.traillink.app.domain.model.CommentRequest
 import pt.traillink.app.domain.model.Conversation
 import pt.traillink.app.domain.model.CreateListRequest
-import pt.traillink.app.domain.model.CreateNotificationRequest
 import pt.traillink.app.domain.model.CreatePostRequest
 import pt.traillink.app.domain.model.CreateTrailRequest
 import pt.traillink.app.domain.model.Difficulty
@@ -74,8 +73,8 @@ import retrofit2.Response
 @Config(sdk = [35], application = Application::class)
 class OfflinePersistenceRepositoryTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
-    private val ana = User("u_ana", "ana_trails", password = "ana123")
-    private val joao = User("u_joao", "joao_hike", password = "joao123")
+    private val ana = User("u_ana", "ana_trails")
+    private val joao = User("u_joao", "joao_hike")
     private val seed = SeedBundle(
         users = listOf(ana, joao),
         trails = listOf(Trail("t_1", "u_ana", "Sintra", "Sintra", createdAt = "2026-01-01", joiners = listOf("u_ana"))),
@@ -109,7 +108,7 @@ class OfflinePersistenceRepositoryTest {
         monitor = NetworkMonitor(context)
         setOnline(monitor, true)
         preferences = AppPreferences(context, json, CoroutineScope(SupervisorJob()))
-        preferences.saveSession("token", ana)
+        preferences.saveSession(signedToken(), ana)
         repository = newRepository()
         repository.ensureSeeded()
     }
@@ -293,13 +292,100 @@ class OfflinePersistenceRepositoryTest {
         assertTrue(conversation.members.any { it.id == "u_ana" && it.role == "creator" })
     }
 
+    @Test
+    fun `queued changes belong to the user who made them`() = runTest {
+        setOnline(monitor, false)
+        repository.createList("Só da Ana")
+        assertEquals(1, db.outboxDao().count())
+
+        // Ana signs out and João signs in on the same device: nothing is sent as João.
+        preferences.saveSession(signedToken("u_joao"), joao)
+        setOnline(monitor, true)
+        val asJoao = repository.syncPendingOperations()
+        assertEquals(0, asJoao.sent)
+        assertEquals(1, db.outboxDao().count())
+        assertTrue(api.lists.isEmpty())
+
+        preferences.saveSession(signedToken(), ana)
+        val asAna = repository.syncPendingOperations()
+        assertEquals(1, asAna.sent)
+        assertEquals(0, db.outboxDao().count())
+        assertEquals("Só da Ana", api.lists.single().name)
+    }
+
+    @Test
+    fun `creations are sent with the local id as idempotency key`() = runTest {
+        setOnline(monitor, false)
+        val created = repository.createPost(
+            CreatePostRequest("t_1", PostType.NOTE, "", "Nota", Visibility.PUBLIC),
+        ) as ActionResult.Ok
+        setOnline(monitor, true)
+        repository.syncPendingOperations()
+        assertEquals(listOf<String?>(created.data.id), api.idempotencyKeys)
+
+        repository.createTrail(sampleTrailRequest("Online"))
+        val onlineKey = api.idempotencyKeys.last()
+        assertNotNull(onlineKey)
+        assertTrue(LocalIds.isLocal(onlineKey))
+    }
+
+    @Test
+    fun `an expired session keeps the queue instead of dropping it`() = runTest {
+        setOnline(monitor, false)
+        repository.createList("Fim de semana")
+        setOnline(monitor, true)
+        api.sessionExpired = true
+
+        val report = repository.syncPendingOperations()
+        assertTrue(report.authRequired)
+        assertEquals(1, db.outboxDao().count())
+
+        api.sessionExpired = false
+        assertEquals(1, repository.syncPendingOperations().sent)
+        assertEquals(0, db.outboxDao().count())
+    }
+
+    @Test
+    fun `a comment on a post that only exists on the device waits for the post`() = runTest {
+        setOnline(monitor, false)
+        val post = repository.createPost(
+            CreatePostRequest("t_1", PostType.NOTE, "", "Nota", Visibility.PUBLIC),
+        ) as ActionResult.Ok
+
+        // Back online, but the post is still queued: the comment must not go first.
+        setOnline(monitor, true)
+        val comment = repository.addComment(post.data.id, "Boa!")
+        assertTrue(comment is ActionResult.Ok)
+        assertTrue(api.commentedPosts.isEmpty())
+        assertEquals(2, db.outboxDao().count())
+
+        repository.syncPendingOperations()
+        assertEquals(listOf("p_server_1"), api.commentedPosts)
+    }
+
+    @Test
+    fun `offline login only works for an account that signed in on this device`() = runTest {
+        repository.logout()
+        setOnline(monitor, false)
+        assertTrue(repository.login("ana_trails", "ana123") is ActionResult.Error)
+
+        preferences.rememberOfflineLogin(ana, "ana123", signedToken())
+        assertTrue(repository.login("ana_trails", "errada") is ActionResult.Error)
+        val ok = repository.login("ANA_TRAILS", "ana123")
+        assertTrue(ok is ActionResult.Ok)
+        assertEquals("u_ana", repository.currentUserId())
+    }
+
     private fun newRepository() = TrailLinkRepository(
         api = { api },
         cache = cache,
         preferences = preferences,
         networkMonitor = monitor,
         json = json,
-        outbox = OutboxProcessor(RoomOutboxStore(db.outboxDao(), cache), json),
+        outbox = OutboxProcessor(
+            RoomOutboxStore(db.outboxDao(), cache, currentUserId = preferences::currentUserId),
+            json,
+        ),
         outboxDao = db.outboxDao(),
     )
 
@@ -316,6 +402,9 @@ class OfflinePersistenceRepositoryTest {
     private class FakeApi : TrailLinkApi {
         var down = false
         var rejectLists = false
+        var sessionExpired = false
+        val idempotencyKeys = mutableListOf<String?>()
+        val commentedPosts = mutableListOf<String>()
         var users = listOf<User>()
         val trails = mutableListOf<Trail>()
         val posts = mutableListOf<Post>()
@@ -337,8 +426,14 @@ class OfflinePersistenceRepositoryTest {
 
         override suspend fun login(body: LoginRequest): AuthResponse = dead()
         override suspend fun register(body: RegisterRequest): AuthResponse = dead()
-        override suspend fun getUsers(query: String?): List<User> {
-            guard(); return users
+        override suspend fun getUsers(query: String?, ids: String?): List<User> {
+            guard()
+            val wanted = ids?.split(",")?.toSet() ?: return users
+            return users.filter { it.id in wanted }
+        }
+        override suspend fun me(): User = dead()
+        override suspend fun getPost(id: String): Post {
+            guard(); return posts.first { it.id == id }
         }
         override suspend fun getUser(id: String): User = dead()
         override suspend fun updateProfile(id: String, body: UpdateProfileRequest): User = dead()
@@ -360,8 +455,9 @@ class OfflinePersistenceRepositoryTest {
         override suspend fun getTrail(id: String): Trail {
             guard(); return trails.first { it.id == id }
         }
-        override suspend fun createTrail(body: CreateTrailRequest): Trail {
+        override suspend fun createTrail(body: CreateTrailRequest, idempotencyKey: String?): Trail {
             guard()
+            idempotencyKeys += idempotencyKey
             val trail = Trail(
                 id = "t_server_${trailSeq++}",
                 creatorId = "u_ana",
@@ -386,8 +482,9 @@ class OfflinePersistenceRepositoryTest {
             guard()
             return posts.filter { trailId == null || it.trailId == trailId }
         }
-        override suspend fun createPost(body: CreatePostRequest): Post {
+        override suspend fun createPost(body: CreatePostRequest, idempotencyKey: String?): Post {
             guard()
+            idempotencyKeys += idempotencyKey
             val post = Post(
                 id = "p_server_${postSeq++}",
                 trailId = body.trailId,
@@ -403,7 +500,12 @@ class OfflinePersistenceRepositoryTest {
         override suspend fun getComments(postId: String): List<Comment> {
             guard(); return emptyList()
         }
-        override suspend fun addComment(postId: String, body: CommentRequest): Comment = dead()
+        override suspend fun addComment(postId: String, body: CommentRequest, idempotencyKey: String?): Comment {
+            guard()
+            idempotencyKeys += idempotencyKey
+            commentedPosts += postId
+            return Comment("cm_server_${commentedPosts.size}", postId, "u_ana", body.body)
+        }
         override suspend fun rate(body: RateRequest): RateResponse = dead()
         override suspend fun myRating(targetType: String, targetId: String): MyRatingResponse = dead()
         override suspend fun reviews(targetType: String, targetId: String): ReviewSummary = dead()
@@ -411,9 +513,10 @@ class OfflinePersistenceRepositoryTest {
         override suspend fun getLists(ownerId: String): List<FavouriteList> {
             guard(); return lists.toList()
         }
-        override suspend fun createList(body: CreateListRequest): FavouriteList {
+        override suspend fun createList(body: CreateListRequest, idempotencyKey: String?): FavouriteList {
             guard()
             if (rejectLists) throw http(400)
+            if (sessionExpired) throw http(401)
             val list = FavouriteList("l_server_${listSeq++}", "u_ana", body.name, body.trailIds)
             lists += list
             return list
@@ -439,7 +542,7 @@ class OfflinePersistenceRepositoryTest {
             )
         }
         override suspend fun joinConversation(id: String, body: JoinConversationRequest): Conversation = dead()
-        override suspend fun sendMessage(id: String, body: SendMessageRequest): Message = dead()
+        override suspend fun sendMessage(id: String, body: SendMessageRequest, idempotencyKey: String?): Message = dead()
         override suspend fun getMessages(id: String): List<Message> = emptyList()
         override suspend fun addMember(id: String, body: AddMemberRequest): Conversation = dead()
         override suspend fun removeMember(id: String, memberId: String): Conversation = dead()
@@ -451,7 +554,6 @@ class OfflinePersistenceRepositoryTest {
             guard()
             return AppNotification(id, "u_ana", "join", "Novo membro", read = true)
         }
-        override suspend fun createNotification(body: CreateNotificationRequest): AppNotification = dead()
         override suspend fun getStats(userId: String): UserStats {
             guard(); return UserStats(userId)
         }
@@ -459,6 +561,14 @@ class OfflinePersistenceRepositoryTest {
     }
 
     companion object {
+        /** Same shape as the server's tokens (`payload.signature`), valid for an hour. */
+        fun signedToken(userId: String = "u_ana"): String {
+            val exp = System.currentTimeMillis() / 1000 + 3600
+            val payload = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("""{"id":"$userId","username":"x","exp":$exp}""".toByteArray())
+            return "$payload.signature"
+        }
+
         @Suppress("UNCHECKED_CAST")
         private fun setOnline(monitor: NetworkMonitor, online: Boolean) {
             val field = NetworkMonitor::class.java.getDeclaredField("_isOnline")

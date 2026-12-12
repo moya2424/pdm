@@ -1,6 +1,10 @@
 import express from 'express';
 import cors from 'cors';
-import { load, save } from './store';
+import { authUser, uid } from '../../shared/auth';
+import { callInternal, fetchJson, getJson, notify } from '../../shared/http';
+import { findIdempotent, idempotencyKey, IdempotencyStore, rememberIdempotent } from '../../shared/idempotency';
+import { newId } from '../../shared/ids';
+import { load, save } from '../../shared/store';
 
 interface Member {
   id: string;
@@ -60,14 +64,22 @@ const seed: Conversation[] = [
   },
 ];
 
-const db = load({ conversations: seed });
+const db = load<{ conversations: Conversation[]; idempotency?: IdempotencyStore }>({ conversations: seed });
+db.idempotency ??= {};
+const idempotency = db.idempotency;
+
 const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Used by the Docker healthcheck (declared first so no other route shadows it).
+app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'chat' }));
+
 const USERS_URL = process.env.USERS_URL || 'http://localhost:8081';
 const TRAILS_URL = process.env.TRAILS_URL || 'http://localhost:8082';
-const NOTIFICATIONS_URL = process.env.NOTIFICATIONS_URL || 'http://localhost:8085';
+
+const PERMISSIONS = ['open', 'friends', 'broadcast'] as const;
+type Permission = (typeof PERMISSIONS)[number];
 
 interface PublicProfile {
   id: string;
@@ -79,47 +91,28 @@ interface TrailLookup {
   id: string;
   name: string;
   creatorId: string;
+  permission: string;
   joiners: string[];
+  blocked: string[];
 }
 
-function uid(req: express.Request): string | null {
-  const h = req.headers.authorization || '';
-  if (!h.startsWith('Bearer ')) return null;
-  try {
-    return JSON.parse(Buffer.from(h.slice(7), 'base64url').toString()).id ?? null;
-  } catch {
-    return null;
-  }
-}
+const getTrailName = async (trailId: string) =>
+  (await getJson<TrailLookup>(`${TRAILS_URL}/lookup/${trailId}`))?.name;
 
-const newId = () => 'x_' + Math.random().toString(36).slice(2, 8);
+const unavailable = (res: express.Response, service: string) =>
+  res.status(503).json({ error: 'service_unavailable', service });
 
-async function getJson<T>(url: string): Promise<T | null> {
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
-}
+const asPermission = (value: string): Permission =>
+  (PERMISSIONS as readonly string[]).includes(value) ? (value as Permission) : 'open';
 
-const getUser = (id: string) => getJson<PublicProfile>(`${USERS_URL}/${id}`);
-const getTrail = (id: string) => getJson<TrailLookup>(`${TRAILS_URL}/lookup/${id}`);
-
-async function notify(userId: string, type: string, title: string, body: string): Promise<void> {
-  if (!userId) return;
-  try {
-    await fetch(NOTIFICATIONS_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ userId, type, title, body }),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Best-effort.
-  }
-}
+/**
+ * Membership rules (the trail, in the trails service, is the source of truth):
+ *  - only people who joined the trail can open its group;
+ *  - "Amigos" restricts who can join the trail (people the creator follows);
+ *  - "Anúncios" lets only the creator post;
+ *  - a member removed by the creator is blocked on the trail and cannot come back
+ *    unless the creator adds them again.
+ */
 
 // List the conversations the current user belongs to.
 app.get('/', (req, res) => {
@@ -128,155 +121,180 @@ app.get('/', (req, res) => {
   res.json(db.conversations.filter((c) => c.members.some((m) => m.id === me)));
 });
 
-// Get or auto-create the conversation for a trail. Only trail members may open it.
+// Get (or create, the first time) the conversation of a trail. Only trail members may open it.
 app.get('/trail/:trailId', async (req, res) => {
-  const me = uid(req);
-  if (!me) return res.status(401).json({ error: 'authentication required' });
+  const claims = authUser(req);
+  if (!claims) return res.status(401).json({ error: 'authentication required' });
+  const me = claims.id;
 
-  let conv = db.conversations.find((c) => c.trailId === req.params.trailId);
-  const trail = await getTrail(req.params.trailId);
-  if (trail && !trail.joiners.includes(me)) {
+  const lookup = await fetchJson<TrailLookup>(`${TRAILS_URL}/lookup/${encodeURIComponent(req.params.trailId)}`);
+  if (lookup.status === 404) return res.status(404).json({ error: 'trail not found' });
+  if (!lookup.data) return unavailable(res, 'trails');
+  const trail = lookup.data;
+  if (!trail.joiners.includes(me)) {
     return res.status(403).json({ error: 'join the trail before opening its group' });
   }
 
+  let conv = db.conversations.find((c) => c.trailId === trail.id);
   if (!conv) {
-    const creatorId = trail?.creatorId || me;
-    const creatorProfile = await getUser(creatorId);
-    const meProfile = await getUser(me);
+    const creatorProfile = await getJson<PublicProfile>(`${USERS_URL}/${trail.creatorId}`);
     const members: Member[] = [
-      {
-        id: creatorId,
-        tag: creatorProfile?.tag || '@creator',
-        role: 'creator',
-      },
+      { id: trail.creatorId, tag: creatorProfile?.tag || '@criador', role: 'creator' },
     ];
-    if (me !== creatorId) {
-      members.push({ id: me, tag: meProfile?.tag || '@you', role: 'member' });
-    }
     conv = {
-      id: newId(),
-      trailId: req.params.trailId,
-      creatorId,
-      permission: 'open',
+      id: newId('g'),
+      trailId: trail.id,
+      creatorId: trail.creatorId,
+      // The group starts with the permission chosen when the trail was created.
+      permission: asPermission(trail.permission),
       members,
       messages: [],
     };
     db.conversations.push(conv);
-    save(db);
-  } else if (!conv.members.some((m) => m.id === me)) {
-    const profile = await getUser(me);
-    conv.members.push({ id: me, tag: profile?.tag || '@you', role: 'member' });
-    save(db);
   }
+  if (!conv.members.some((m) => m.id === me)) {
+    conv.members.push({ id: me, tag: '@' + claims.username, role: 'member' });
+  }
+  save(db);
   res.json(conv);
 });
 
 app.post('/:id/join', async (req, res) => {
-  const me = uid(req);
-  const tag = (req.body && req.body.tag) || 'you';
+  const claims = authUser(req);
+  if (!claims) return res.status(401).json({ error: 'authentication required' });
+  const me = claims.id;
   const conv = db.conversations.find((c) => c.id === req.params.id);
-  if (!me || !conv) return res.status(404).json({ error: 'not found' });
-  if (!conv.members.some((m) => m.id === me)) {
-    conv.members.push({ id: me, tag, role: 'member' });
-    save(db);
-    if (conv.creatorId !== me) {
-      const profile = await getUser(me);
-      await notify(
-        conv.creatorId,
-        'join',
-        'Nova pessoa no grupo',
-        `${profile?.tag || tag} entrou na conversa do trilho`,
-      );
-    }
+  if (!conv) return res.status(404).json({ error: 'conversation not found' });
+  if (conv.members.some((m) => m.id === me)) return res.json(conv);
+
+  const lookup = await fetchJson<TrailLookup>(`${TRAILS_URL}/lookup/${conv.trailId}`);
+  if (!lookup.data) return lookup.status === 404 ? res.status(404).json({ error: 'trail not found' }) : unavailable(res, 'trails');
+  if (lookup.data.blocked.includes(me)) {
+    return res.status(403).json({ error: 'the creator removed you from this group' });
+  }
+  if (!lookup.data.joiners.includes(me)) {
+    return res.status(403).json({ error: 'join the trail before joining its group' });
+  }
+  // The tag always comes from the signed token, never from the request body.
+  const tag = '@' + claims.username;
+  conv.members.push({ id: me, tag, role: 'member' });
+  save(db);
+  if (conv.creatorId !== me) {
+    void notify(conv.creatorId, 'join', 'Nova pessoa no grupo', `${tag} entrou na conversa do trilho`);
   }
   res.json(conv);
 });
 
 app.get('/:id/messages', (req, res) => {
+  const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const conv = db.conversations.find((c) => c.id === req.params.id);
-  if (!conv) return res.status(404).json({ error: 'not found' });
+  if (!conv) return res.status(404).json({ error: 'conversation not found' });
+  if (!conv.members.some((m) => m.id === me)) return res.status(403).json({ error: 'not a member' });
   res.json(conv.messages);
 });
 
 app.post('/:id/messages', async (req, res) => {
   const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const conv = db.conversations.find((c) => c.id === req.params.id);
-  if (!me || !conv) return res.status(404).json({ error: 'not found' });
+  if (!conv) return res.status(404).json({ error: 'conversation not found' });
 
   const member = conv.members.find((m) => m.id === me);
-  const canPost =
-    conv.permission === 'open' ||
-    conv.permission === 'friends' ||
-    (conv.permission === 'broadcast' && member?.role === 'creator');
   if (!member) return res.status(403).json({ error: 'not a member' });
-  if (!canPost) return res.status(403).json({ error: 'broadcast mode: only the creator can post' });
+  if (conv.permission === 'broadcast' && member.role !== 'creator') {
+    return res.status(403).json({ error: 'broadcast mode: only the creator can post' });
+  }
+
+  const key = idempotencyKey(req);
+  const previousId = findIdempotent(idempotency, me, key);
+  const previous = previousId && conv.messages.find((m) => m.id === previousId);
+  if (previous) return res.status(200).json(previous);
 
   const { body } = req.body || {};
-  if (!body) return res.status(400).json({ error: 'body required' });
+  if (typeof body !== 'string' || !body.trim()) return res.status(400).json({ error: 'body required' });
+  if (body.length > 2000) return res.status(400).json({ error: 'message too long' });
   const msg: Message = {
-    id: newId(),
+    id: newId('m'),
     authorId: me,
     authorTag: member.tag,
-    body,
+    body: body.trim(),
     createdAt: new Date().toISOString(),
   };
   conv.messages.push(msg);
+  rememberIdempotent(idempotency, me, key, msg.id);
   save(db);
   res.status(201).json(msg);
 
-  const trail = await getTrail(conv.trailId);
+  const trailName = await getTrailName(conv.trailId);
   await Promise.all(
     conv.members
       .filter((m) => m.id !== me)
       .map((m) =>
-        notify(
-          m.id,
-          'message',
-          'Nova mensagem no grupo',
-          `${member.tag} em ${trail?.name || 'um trilho'}: ${String(body).slice(0, 80)}`,
-        ),
+        notify(m.id, 'message', 'Nova mensagem no grupo', `${member.tag} em ${trailName || 'um trilho'}: ${msg.body.slice(0, 80)}`),
       ),
   );
 });
 
-// Add a member by their @tag (creator only).
-app.post('/:id/members', (req, res) => {
+// Add a member (creator only). The user is looked up in the users service.
+app.post('/:id/members', async (req, res) => {
   const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const conv = db.conversations.find((c) => c.id === req.params.id);
-  if (!me || !conv) return res.status(404).json({ error: 'not found' });
+  if (!conv) return res.status(404).json({ error: 'conversation not found' });
   if (me !== conv.creatorId) return res.status(403).json({ error: 'only the creator can add members' });
-  const { tag, userId } = req.body || {};
-  if (!tag) return res.status(400).json({ error: 'tag required' });
-  const id = userId || tag.replace(/^@/, '');
-  if (!conv.members.some((m) => m.id === id)) {
-    conv.members.push({ id, tag, role: 'member' });
+  const { userId } = req.body || {};
+  if (typeof userId !== 'string' || !userId) return res.status(400).json({ error: 'userId required' });
+
+  const profile = await fetchJson<PublicProfile>(`${USERS_URL}/${encodeURIComponent(userId)}`);
+  if (profile.status === 404) return res.status(404).json({ error: 'user not found' });
+  if (!profile.data) return unavailable(res, 'users');
+
+  const synced = await callInternal(`${TRAILS_URL}/${conv.trailId}/members`, 'POST', { userId, action: 'add' });
+  if (!synced.data) return unavailable(res, 'trails');
+
+  if (!conv.members.some((m) => m.id === userId)) {
+    conv.members.push({ id: userId, tag: profile.data.tag, role: 'member' });
   }
   save(db);
+  const trailName = await getTrailName(conv.trailId);
+  void notify(userId, 'join', 'Foste adicionado a um grupo', `Agora fazes parte do grupo de ${trailName || 'um trilho'}`);
   res.json(conv);
 });
 
-// Remove a member (creator only).
-app.delete('/:id/members/:memberId', (req, res) => {
+// Remove a member (creator only). The member is also blocked on the trail.
+app.delete('/:id/members/:memberId', async (req, res) => {
   const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const conv = db.conversations.find((c) => c.id === req.params.id);
-  if (!me || !conv) return res.status(404).json({ error: 'not found' });
+  if (!conv) return res.status(404).json({ error: 'conversation not found' });
   if (me !== conv.creatorId) return res.status(403).json({ error: 'only the creator can remove members' });
-  conv.members = conv.members.filter((m) => m.id !== req.params.memberId);
+  const memberId = req.params.memberId;
+  if (memberId === conv.creatorId) return res.status(400).json({ error: 'the creator cannot be removed' });
+
+  const synced = await callInternal(`${TRAILS_URL}/${conv.trailId}/members`, 'POST', { userId: memberId, action: 'remove' });
+  if (!synced.data && synced.status !== 404) return unavailable(res, 'trails');
+
+  conv.members = conv.members.filter((m) => m.id !== memberId);
   save(db);
   res.json(conv);
 });
 
-// Set the conversation permission (creator only).
-app.put('/:id/permission', (req, res) => {
+// Set the conversation permission (creator only). The trail follows the group.
+app.put('/:id/permission', async (req, res) => {
   const me = uid(req);
+  if (!me) return res.status(401).json({ error: 'authentication required' });
   const conv = db.conversations.find((c) => c.id === req.params.id);
-  if (!me || !conv) return res.status(404).json({ error: 'not found' });
+  if (!conv) return res.status(404).json({ error: 'conversation not found' });
   if (me !== conv.creatorId) return res.status(403).json({ error: 'only the creator can change permissions' });
   const { permission } = req.body || {};
-  if (permission === 'open' || permission === 'friends' || permission === 'broadcast') {
-    conv.permission = permission;
-    save(db);
+  if (!(PERMISSIONS as readonly string[]).includes(permission)) {
+    return res.status(400).json({ error: 'permission must be open, friends or broadcast' });
   }
+  const synced = await callInternal(`${TRAILS_URL}/${conv.trailId}/permission`, 'PATCH', { permission });
+  if (!synced.data && synced.status !== 404) return unavailable(res, 'trails');
+  conv.permission = permission;
+  save(db);
   res.json(conv);
 });
 

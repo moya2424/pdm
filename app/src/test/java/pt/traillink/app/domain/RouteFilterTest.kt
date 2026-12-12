@@ -30,6 +30,27 @@ class RouteFilterTest {
     }
 
     @Test
+    fun `a long jump is accepted when there was time to walk or ride it`() {
+        // ~1.1 km north: a glitch 5 s after the last point, plausible after 2 minutes.
+        assertEquals(RouteFilter.Decision.REJECT, RouteFilter.decide(sintra, 38.7975, -9.3905, elapsedMs = 5_000))
+        assertEquals(RouteFilter.Decision.ADD, RouteFilter.decide(sintra, 38.7975, -9.3905, elapsedMs = 120_000))
+        // Still a glitch: 9000 km in an hour.
+        assertEquals(RouteFilter.Decision.REJECT, RouteFilter.decide(sintra, 37.422, -122.084, elapsedMs = 3_600_000))
+    }
+
+    @Test
+    fun `after several far fixes in a row the route continues from the new place`() {
+        val far = 38.7975
+        repeat(RouteFilter.REANCHOR_AFTER) { rejected ->
+            assertEquals(RouteFilter.Decision.REJECT, RouteFilter.decide(sintra, far, -9.3905, rejectedInARow = rejected))
+        }
+        assertEquals(
+            RouteFilter.Decision.ADD,
+            RouteFilter.decide(sintra, far, -9.3905, rejectedInARow = RouteFilter.REANCHOR_AFTER),
+        )
+    }
+
+    @Test
     fun `accuracy limit is 120 m`() {
         assertTrue(RouteFilter.isAccurate(15f))
         assertTrue(RouteFilter.isAccurate(120f))

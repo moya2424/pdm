@@ -115,7 +115,7 @@ fun PostDetailScreen(
         when {
             state.loading -> LoadingPane(message = "A abrir o momento…")
             state.error != null && state.post == null -> ErrorPane(
-                state.error!!,
+                state.error.orEmpty(),
                 onRetry = { viewModel.load() },
             )
             state.post != null -> {
@@ -131,7 +131,7 @@ fun PostDetailScreen(
                         )
                     }
                     item {
-                        val post = state.post!!
+                        val post = state.post ?: return@item
                         PostCard(
                             post = post,
                             author = state.author,

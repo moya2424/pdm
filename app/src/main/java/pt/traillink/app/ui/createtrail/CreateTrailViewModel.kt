@@ -190,8 +190,9 @@ class CreateTrailViewModel(
 
     /**
      * Records a live GPS track while the walk is happening, in a foreground service so
-     * it continues with the screen off. The filtering rules (GPS only, accuracy, jumps
-     * over 1 km, 12 m minimum step) are in [pt.traillink.app.domain.RouteFilter].
+     * it continues with the screen off. The filtering rules (GPS only, accuracy,
+     * impossible jumps for the elapsed time, 12 m minimum step) are in
+     * [pt.traillink.app.domain.RouteFilter].
      */
     fun startRecording() {
         if (_state.value.recording) return
